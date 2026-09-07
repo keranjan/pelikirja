@@ -172,8 +172,9 @@ function openResultSheet(t, g) {
         ...teams.map((n) => h('option', { value: n, text: n, selected: n === selected })));
       const homeSel = teamSel();
       const awaySel = teamSel();
-      const hg = h('input', { type: 'number', value: '0', min: '0', max: '99', inputmode: 'numeric' });
-      const ag = h('input', { type: 'number', value: '0', min: '0', max: '99', inputmode: 'numeric' });
+      // Tyhjä kenttä ja 0 vihjeenä: muuten kirjoitettu luku liimautuu nollan perään.
+      const hg = h('input', { type: 'number', placeholder: '0', min: '0', max: '99', inputmode: 'numeric' });
+      const ag = h('input', { type: 'number', placeholder: '0', min: '0', max: '99', inputmode: 'numeric' });
 
       if (!teams.length) {
         body.append(h('p', { class: 'muted', text: 'Lisää ensin lohkon joukkueet.' }));

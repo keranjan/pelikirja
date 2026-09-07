@@ -525,7 +525,10 @@ function openPicker(lineup, slotIndex, commit) {
   const current = lineup.slots[slotIndex];
 
   sheet(`${POSITIONS[slot.pos] || slot.pos}`, (body, close) => {
-    const players = sortedPlayers(getState().players.filter((p) => p.active !== false));
+    const all = sortedPlayers(getState().players.filter((p) => p.active !== false));
+    // Kun ryhmä on valittu, kentälle ehdotetaan vain mukaan merkittyjä pelaajia.
+    const squad = all.filter((p) => inSquad(lineup, p.id));
+    const players = squad.length ? squad : all;
     const fits = players.filter((p) => (p.roles || []).includes(wanted));
     const rest = players.filter((p) => !fits.includes(p));
 
@@ -560,8 +563,17 @@ function openPicker(lineup, slotIndex, commit) {
       fits.forEach((p) => body.append(item(p)));
     }
     if (rest.length) {
-      body.append(h('div', { class: 'section-title', text: 'Muut pelaajat' }));
+      body.append(h('div', { class: 'section-title', text: squad.length ? 'Muut ryhmässä' : 'Muut pelaajat' }));
       rest.forEach((p) => body.append(item(p)));
+    }
+    if (squad.length && squad.length < all.length) {
+      body.append(h('p', { class: 'tiny muted', style: 'margin:14px 0 8px' },
+        `${all.length - squad.length} pelaajaa on merkitty poissa. `,
+        'Ota heidät mukaan Hallitse ryhmää -painikkeesta.'));
+      body.append(h('button', {
+        class: 'btn sm ghost',
+        onclick: () => { close(); openSquadSheet(lineup, commit); },
+      }, 'Hallitse ryhmää'));
     }
   });
 }
@@ -653,11 +665,10 @@ function autoFill(lineup) {
   const formation = getFormation(lineup.formation);
   const used = new Set(lineup.slots.filter(Boolean));
   const free = getState().players.filter((p) => p.active !== false && !used.has(p.id));
-  // Ryhmään merkityt täytetään ensin; jos heitä ei riitä, otetaan muita mukaan.
-  const pool = [
-    ...sortedPlayers(free.filter((p) => inSquad(lineup, p.id))),
-    ...sortedPlayers(free.filter((p) => !inSquad(lineup, p.id))),
-  ];
+  // Kun ryhmä on valittu, täyttö käyttää vain penkillä olevia mukaan merkittyjä.
+  // Ilman ryhmävalintaa käytetään kaikkia vapaita pelaajia.
+  const squad = free.filter((p) => inSquad(lineup, p.id));
+  const pool = sortedPlayers(squad.length ? squad : free);
 
   formation.slots.forEach((slot, i) => {
     if (lineup.slots[i]) return;

@@ -288,6 +288,32 @@ await shot('05-penkki');
   await page.waitForTimeout(250);
 }
 
+// Paikkavalinta ehdottaa vain ryhmään merkittyjä pelaajia
+{
+  const st = await page.evaluate(() => JSON.parse(localStorage.getItem('pelikirja.v1')));
+  const lineup = st.matches[0].lineup;
+  const squad = new Set([...lineup.slots.filter(Boolean), ...lineup.bench]);
+  const outside = st.players.filter((p) => !squad.has(p.id)).map((p) => p.name);
+  if (!outside.length) { console.error('Testiin tarvitaan ryhmän ulkopuolinen pelaaja'); process.exit(1); }
+  await page.locator('#view .slot').first().click();
+  await page.waitForTimeout(250);
+  const listed = await page.locator('.sheet .list-item .bold').allTextContents();
+  const wrong = listed.filter((n) => outside.includes(n.trim()));
+  if (wrong.length) {
+    console.error('Paikkavalinta ehdotti ryhmän ulkopuolisia: ' + JSON.stringify(wrong)); process.exit(1);
+  }
+  if (listed.length !== squad.size) {
+    console.error('Paikkavalinnasta puuttuu ryhmän pelaajia: ' + listed.length + '/' + squad.size); process.exit(1);
+  }
+  if (!(await page.locator('.sheet .btn', { hasText: 'Hallitse ryhmää' }).count())) {
+    console.error('Paikkavalinnasta puuttuu Hallitse ryhmää -oikopolku'); process.exit(1);
+  }
+  await shot('05-paikkavalinta-ryhma');
+  await page.locator('#overlay .iconbtn').first().click();
+  await page.waitForTimeout(200);
+  console.log('paikkavalinta ehdottaa vain ryhmää:', listed.length, 'pelaajaa,', outside.length, 'jätetty pois');
+}
+
 
 // Ryhmä-välilehti mahtuu ruudulle myös pitkillä nimillä.
 await page.evaluate(() => { location.hash = '#/pelaajat'; });
@@ -971,8 +997,23 @@ await page.locator('#view .btn', { hasText: 'Muu tulos' }).first().click();
 await page.waitForTimeout(300);
 await page.locator('#overlay select').first().selectOption('TPV');
 await page.locator('#overlay select').nth(1).selectOption('KaaPo');
-await page.locator('#overlay input[type=number]').first().fill('3');
-await page.locator('#overlay input[type=number]').nth(1).fill('1');
+// Maalikentät ovat tyhjiä ja 0 on vain vihje, jottei luku liimaudu nollan perään
+const hgInput = page.locator('#overlay input[type=number]').first();
+const agInput = page.locator('#overlay input[type=number]').nth(1);
+for (const inp of [hgInput, agInput]) {
+  if (await inp.inputValue() !== '') {
+    console.error('Maalikenttä ei ole tyhjä: ' + await inp.inputValue()); process.exit(1);
+  }
+  if (await inp.getAttribute('placeholder') !== '0') {
+    console.error('Maalikentästä puuttuu 0-vihje'); process.exit(1);
+  }
+}
+await hgInput.pressSequentially('3');
+await agInput.pressSequentially('1');
+if (await hgInput.inputValue() !== '3' || await agInput.inputValue() !== '1') {
+  console.error('Maalimäärä ei tallentunut oikein: '
+    + await hgInput.inputValue() + '-' + await agInput.inputValue()); process.exit(1);
+}
 await page.locator('#overlay .btn.primary').click();
 await page.waitForTimeout(350);
 await page.locator('#overlay .btn', { hasText: 'Valmis' }).click();

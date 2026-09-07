@@ -53,6 +53,8 @@ kokoonpano mahtuu ruudulle ilman vierittämistä myös tabletilla.
 - Automaattitäyttö, joka sijoittaa pelaajat heidän pelipaikkojensa mukaan
 - Ottelun ryhmä valitaan napauttamalla pelaajat vihreiksi: kentällä, penkillä
   ja poissa päätellään valinnasta ja kenttäkokoonpanosta
+- Kun ryhmä on valittu, kentälle ehdotetaan ja automaattitäyttö käyttää vain
+  mukaan merkittyjä pelaajia
 - Valmentajat merkitään mukaan ottelukohtaisesti ja he näkyvät myös
   jaettavassa kokoonpanossa
 - Kokoonpanopohjat: tallenna vakioasetelmat ja hae ne otteluun yhdellä napautuksella
