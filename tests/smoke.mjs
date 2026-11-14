@@ -566,8 +566,10 @@ await page.waitForTimeout(200);
 
 // Jaettu kokoonpano sisältää valmennuksen ja kuvan
 await page.locator('#view .btn', { hasText: 'Jaa kokoonpano' }).click();
-await page.waitForTimeout(600);
-if (!(await page.locator('#overlay img').count())) {
+// Kuva piirretään ja pakataan taustalla, joten odotetaan sen valmistumista.
+try {
+  await page.locator('#overlay img').first().waitFor({ state: 'attached', timeout: 20000 });
+} catch {
   console.error('Jakonäkymästä puuttuu kokoonpanokuva'); process.exit(1);
 }
 await page.locator('#overlay .btn', { hasText: 'Kopioi teksti' }).click();
@@ -644,6 +646,68 @@ if ((await page.locator('#view .clock').textContent()) !== pausedClock) {
 }
 
 await shot('14-peliaika');
+
+// --- Jakson lisäaika: kello ei vieri jakson yli, vaan ylimenevä aika on lisäaikaa ---
+{
+  const saved = await timing();
+  // Kello 27 min, jakson pituus 25 min, ensimmäinen jakso yhä kesken.
+  await page.evaluate(() => {
+    const st = JSON.parse(localStorage.getItem('pelikirja.v1'));
+    const t = st.matches[0].timing;
+    Object.assign(t, { status: 'paused', startedAt: null, elapsed: 27 * 60, periods: 2, periodMinutes: 25, periodStarts: [0] });
+    const sub = t.events.find((e) => e.at > 0);
+    if (sub) sub.at = 26 * 60;   // tapahtuma lisäajalla
+    localStorage.setItem('pelikirja.v1', JSON.stringify(st));
+  });
+  await page.reload();
+  await page.waitForTimeout(700);
+  await page.locator('#view .segmented.four button', { hasText: 'Seuranta' }).click();
+  await page.waitForTimeout(400);
+
+  const shown = (await page.locator('#view .clock').textContent()).trim();
+  const extra = (await page.locator('#view .extratime').textContent()).trim();
+  if (shown !== '25:00' || extra !== '+2:00') {
+    console.error(`Lisäaikaa ei eroteltu: kello ${shown}, lisäaika ${extra}`); process.exit(1);
+  }
+  const chips = await page.locator('#view .card.event .numchip').allTextContents();
+  if (!chips.some((c) => c.trim() === '25+1:00')) {
+    console.error('Lisäajan tapahtuma ei näy muodossa 25+1:00: ' + JSON.stringify(chips)); process.exit(1);
+  }
+  const nextPeriod = page.locator('#view .btn', { hasText: 'Aloita 2. jakso' }).first();
+  if (!(await nextPeriod.isVisible())) {
+    console.error('Jakson vaihtopainike puuttuu, vaikka jakso on täynnä'); process.exit(1);
+  }
+  await shot('16-lisaaika');
+
+  // Toinen jakso jatkaa jakson rajalta, ei lisäajan päältä.
+  await nextPeriod.click();
+  await page.waitForTimeout(500);
+  const t2 = await timing();
+  if (!Array.isArray(t2.periodStarts) || t2.periodStarts.length !== 2
+      || Math.abs(t2.periodStarts[1] - 27 * 60) > 5 || t2.status !== 'running') {
+    console.error('Jakson vaihto ei tallentunut: ' + JSON.stringify(t2.periodStarts) + ' ' + t2.status);
+    process.exit(1);
+  }
+  const second = (await page.locator('#view .clock').textContent()).trim();
+  if (!second.startsWith('25:0')) {
+    console.error('Toinen jakso ei jatkanut jakson rajalta: ' + second); process.exit(1);
+  }
+  if ((await page.locator('#view .extratime').textContent()).trim() !== '') {
+    console.error('Lisäaika jäi näkyviin jakson vaihdon jälkeen'); process.exit(1);
+  }
+  console.log('lisäaika: kello', shown, extra, '-> 2. jakso', second);
+
+  // Palautetaan kello ennalleen, jotta loput tarkistukset jatkuvat samasta tilanteesta.
+  await page.evaluate((prev) => {
+    const st = JSON.parse(localStorage.getItem('pelikirja.v1'));
+    st.matches[0].timing = prev;
+    localStorage.setItem('pelikirja.v1', JSON.stringify(st));
+  }, saved);
+  await page.reload();
+  await page.waitForTimeout(700);
+  await page.locator('#view .segmented.four button', { hasText: 'Seuranta' }).click();
+  await page.waitForTimeout(400);
+}
 
 // Maali oman joukkueen pelaajalle
 await page.locator('#view .btn', { hasText: 'Maali' }).first().click();

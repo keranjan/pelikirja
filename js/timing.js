@@ -13,6 +13,7 @@ export const emptyTiming = (periods = DEFAULT_PERIODS, periodMinutes = DEFAULT_P
   elapsed: 0,            // kertynyt aika sekunteina ennen nykyistä käyntijaksoa
   periods,
   periodMinutes,
+  periodStarts: [0],     // ottelukellon hetket, joista kukin jakso alkoi
   events: [],
 });
 
@@ -90,6 +91,55 @@ export function substitutions(timing) {
   return out.sort((a, b) => a.at - b.at);
 }
 
+/**
+ * Jaksojen alkuhetket ottelukellossa. Ensimmäinen jakso alkaa aina nollasta,
+ * seuraavat siitä hetkestä, jona valmentaja aloitti jakson.
+ */
+export function periodStarts(timing) {
+  const periods = Math.max(1, timing?.periods || DEFAULT_PERIODS);
+  if (Array.isArray(timing?.periodStarts)) {
+    const list = timing.periodStarts
+      .filter((n) => Number.isFinite(n) && n > 0)
+      .sort((a, b) => a - b);
+    return [0, ...list].slice(0, periods);
+  }
+  // Ennen jaksokirjausta tallennetut ottelut: kello juoksi yhtenäisenä, joten
+  // jaksot päätellään jakson pituudesta eikä niiden näkymä muutu jälkikäteen.
+  const len = Math.max(1, (timing?.periodMinutes || DEFAULT_PERIOD_MINUTES) * 60);
+  const seconds = clockSeconds(timing);
+  const out = [0];
+  for (let i = 1; i < periods && i * len <= seconds; i++) out.push(i * len);
+  return out;
+}
+
+/**
+ * Kellon lukema jaksoon suhteutettuna. Jakson yli menevä aika erotetaan
+ * lisäajaksi, joten 35 minuutin jaksolla 37 minuuttia on 35:00 ja +2:00.
+ * Sama koskee viimeistä jaksoa eli ottelun loppua.
+ */
+export function clockParts(timing, seconds = clockSeconds(timing)) {
+  const len = Math.max(1, (timing?.periodMinutes || DEFAULT_PERIOD_MINUTES) * 60);
+  const periods = Math.max(1, timing?.periods || DEFAULT_PERIODS);
+  const starts = periodStarts(timing);
+  const s = Math.max(0, Math.round(seconds));
+
+  let i = 0;
+  while (i + 1 < starts.length && starts[i + 1] <= s) i++;
+  const period = i + 1;
+  const inPeriod = Math.max(0, s - starts[i]);
+
+  return {
+    period,
+    inPeriod,
+    shown: (period - 1) * len + Math.min(inPeriod, len),
+    extra: Math.max(0, inPeriod - len),
+    full: inPeriod >= len,
+    last: period >= periods,
+    // Seuraavan jakson voi aloittaa, kun tämä jakso on täynnä eikä se ole viimeinen.
+    canStartNext: inPeriod >= len && starts.length < periods,
+  };
+}
+
 /** Monesko jakso on menossa. */
 export function periodOf(seconds, timing) {
   const len = Math.max(1, (timing?.periodMinutes || DEFAULT_PERIOD_MINUTES) * 60);
@@ -150,3 +200,16 @@ export function fmtClock(seconds) {
 }
 
 export const fmtMinutes = (seconds) => `${Math.round((seconds || 0) / 60)} min`;
+
+/** Lisäaika kellon alle: +2:11. */
+export function fmtExtra(seconds) {
+  const s = Math.max(0, Math.round(seconds));
+  return `+${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+}
+
+/** Tapahtuman hetki listaan: 36:20 tai lisäajalla 35+2:11. */
+export function fmtEventClock(at, timing) {
+  const p = clockParts(timing, at);
+  if (!p.extra) return fmtClock(p.shown);
+  return `${Math.round(p.shown / 60)}+${Math.floor(p.extra / 60)}:${String(Math.round(p.extra) % 60).padStart(2, '0')}`;
+}

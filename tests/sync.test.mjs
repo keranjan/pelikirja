@@ -272,7 +272,10 @@ await b.sync();
     for (const key of ['players', 'staff', 'lineups', 'drills', 'tournaments', 'matches']) {
       const x = JSON.stringify(byId(sa[key]));
       const y = JSON.stringify(byId(sb[key]));
-      if (x !== y) console.error(`  eroaa: ${key}\n    A: ${x.slice(0, 200)}\n    B: ${y.slice(0, 200)}`);
+      if (x !== y) {
+        let i = 0; while (i < x.length && x[i] === y[i]) i++;
+        console.error(`  eroaa: ${key} kohdassa ${i}\n    A: ${x.slice(Math.max(0, i - 80), i + 120)}\n    B: ${y.slice(Math.max(0, i - 80), i + 120)}`);
+      }
     }
   } else {
     const counts = ['players', 'staff', 'lineups', 'drills', 'tournaments', 'matches']

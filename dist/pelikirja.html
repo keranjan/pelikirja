@@ -535,6 +535,14 @@ a.btn { text-decoration: none; }
   font-family: var(--display); font-size: 54px; font-weight: 800;
   font-variant-numeric: tabular-nums; letter-spacing: -0.03em; line-height: 1;
 }
+/* Lisäaika kellon alla: näkyy vain, kun jakso on venynyt yli. */
+.extratime {
+  font-family: var(--display); font-size: 22px; font-weight: 800;
+  font-variant-numeric: tabular-nums; line-height: 1; color: var(--amber);
+  margin-top: -4px;
+}
+.extratime:empty { display: none; }
+
 .segmented.four button { font-size: 12.5px; padding-left: 2px; padding-right: 2px; }
 @media (min-width: 720px) {
   .clock { font-size: 64px; }
@@ -1285,6 +1293,7 @@ const emptyTiming = (periods = DEFAULT_PERIODS, periodMinutes = DEFAULT_PERIOD_M
   elapsed: 0,            // kertynyt aika sekunteina ennen nykyistä käyntijaksoa
   periods,
   periodMinutes,
+  periodStarts: [0],     // ottelukellon hetket, joista kukin jakso alkoi
   events: [],
 });
 
@@ -1362,6 +1371,55 @@ function substitutions(timing) {
   return out.sort((a, b) => a.at - b.at);
 }
 
+/**
+ * Jaksojen alkuhetket ottelukellossa. Ensimmäinen jakso alkaa aina nollasta,
+ * seuraavat siitä hetkestä, jona valmentaja aloitti jakson.
+ */
+function periodStarts(timing) {
+  const periods = Math.max(1, timing?.periods || DEFAULT_PERIODS);
+  if (Array.isArray(timing?.periodStarts)) {
+    const list = timing.periodStarts
+      .filter((n) => Number.isFinite(n) && n > 0)
+      .sort((a, b) => a - b);
+    return [0, ...list].slice(0, periods);
+  }
+  // Ennen jaksokirjausta tallennetut ottelut: kello juoksi yhtenäisenä, joten
+  // jaksot päätellään jakson pituudesta eikä niiden näkymä muutu jälkikäteen.
+  const len = Math.max(1, (timing?.periodMinutes || DEFAULT_PERIOD_MINUTES) * 60);
+  const seconds = clockSeconds(timing);
+  const out = [0];
+  for (let i = 1; i < periods && i * len <= seconds; i++) out.push(i * len);
+  return out;
+}
+
+/**
+ * Kellon lukema jaksoon suhteutettuna. Jakson yli menevä aika erotetaan
+ * lisäajaksi, joten 35 minuutin jaksolla 37 minuuttia on 35:00 ja +2:00.
+ * Sama koskee viimeistä jaksoa eli ottelun loppua.
+ */
+function clockParts(timing, seconds = clockSeconds(timing)) {
+  const len = Math.max(1, (timing?.periodMinutes || DEFAULT_PERIOD_MINUTES) * 60);
+  const periods = Math.max(1, timing?.periods || DEFAULT_PERIODS);
+  const starts = periodStarts(timing);
+  const s = Math.max(0, Math.round(seconds));
+
+  let i = 0;
+  while (i + 1 < starts.length && starts[i + 1] <= s) i++;
+  const period = i + 1;
+  const inPeriod = Math.max(0, s - starts[i]);
+
+  return {
+    period,
+    inPeriod,
+    shown: (period - 1) * len + Math.min(inPeriod, len),
+    extra: Math.max(0, inPeriod - len),
+    full: inPeriod >= len,
+    last: period >= periods,
+    // Seuraavan jakson voi aloittaa, kun tämä jakso on täynnä eikä se ole viimeinen.
+    canStartNext: inPeriod >= len && starts.length < periods,
+  };
+}
+
 /** Monesko jakso on menossa. */
 function periodOf(seconds, timing) {
   const len = Math.max(1, (timing?.periodMinutes || DEFAULT_PERIOD_MINUTES) * 60);
@@ -1423,7 +1481,20 @@ function fmtClock(seconds) {
 
 const fmtMinutes = (seconds) => `${Math.round((seconds || 0) / 60)} min`;
 
-return { DEFAULT_PERIODS, DEFAULT_PERIOD_MINUTES, emptyTiming, clockSeconds, playingTimes, onField, substitutions, periodOf, totalSeconds, CARDS, matchEvents, goalsFrom, fmtClock, fmtMinutes };
+/** Lisäaika kellon alle: +2:11. */
+function fmtExtra(seconds) {
+  const s = Math.max(0, Math.round(seconds));
+  return `+${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+}
+
+/** Tapahtuman hetki listaan: 36:20 tai lisäajalla 35+2:11. */
+function fmtEventClock(at, timing) {
+  const p = clockParts(timing, at);
+  if (!p.extra) return fmtClock(p.shown);
+  return `${Math.round(p.shown / 60)}+${Math.floor(p.extra / 60)}:${String(Math.round(p.extra) % 60).padStart(2, '0')}`;
+}
+
+return { DEFAULT_PERIODS, DEFAULT_PERIOD_MINUTES, emptyTiming, clockSeconds, playingTimes, onField, substitutions, periodStarts, clockParts, periodOf, totalSeconds, CARDS, matchEvents, goalsFrom, fmtClock, fmtMinutes, fmtExtra, fmtEventClock };
 };
 
 __mods['drills'] = () => {
@@ -1796,7 +1867,7 @@ const { getFormation } = __req('formations');
 const { emptyDrill } = __req('drills');
 const { emptyTournament, emptyGroup } = __req('tournaments');
 const { DEFAULT_TEAM_NAME } = __req('merge');
-const { emptyTiming, clockSeconds, onField } = __req('timing');
+const { emptyTiming, clockSeconds, onField, periodStarts } = __req('timing');
 const KEY = 'pelikirja.v1';
 const listeners = new Set();   // näkymän uudelleenpiirto
 const savers = new Set();      // kuuntelijat, jotka tarvitsevat myös hiljaiset muutokset
@@ -2258,6 +2329,21 @@ function startTiming(match) {
   }
 }
 
+/**
+ * Aloittaa seuraavan jakson: edellisen jakson lisäaika päättyy ja kello
+ * jatkaa uuden jakson alusta. Kello lähtee samalla käyntiin.
+ */
+function startNextPeriod(match) {
+  const t = ensureTiming(match);
+  const starts = periodStarts(t);
+  if (starts.length >= (t.periods || 2)) return;
+  t.periodStarts = [...starts, clockSeconds(t)];
+  if (t.status !== 'running') {
+    t.startedAt = Date.now();
+    t.status = 'running';
+  }
+}
+
 function pauseTiming(match) {
   const t = ensureTiming(match);
   if (t.status !== 'running') return;
@@ -2473,7 +2559,7 @@ function importJSON(text) {
   replaceState(data);
 }
 
-return { uid, STAFF_ROLES, emptyLineup, getState, subscribe, subscribeAll, save, update, replaceState, resetAll, applyTheme, playerById, playerName, sortedPlayers, addPlayer, updatePlayer, removePlayer, staffById, staffName, sortedStaff, addStaff, updateStaff, removeStaff, toggleLineupStaff, lineupById, addLineup, removeLineup, tournamentById, sortedTournaments, tournamentGames, addTournament, updateTournament, removeTournament, addGroup, updateGroup, removeGroup, addGroupResult, removeGroupResult, drillById, sortedDrills, addDrill, updateDrill, removeDrill, matchById, addMatch, RATING_MIN, RATING_MAX, RATING_STEP, RATINGS, ratingLabel, fmtRating, clampRating, averageRating, scoreText, matchTeams, updateMatch, removeMatch, ensureTiming, startTiming, pauseTiming, endTiming, resetTiming, substitute, recordGoal, recordCard, updateTimingEvent, removeTimingEvents, removeResultEvent, moveTimingEvents, playersOnField, matchKickoff, isPlayed, sortedMatches, upcomingMatches, pastMatches, setFormation, assignToSlot, clearSlots, inSquad, toggleSquad, absentIds, lineupRole, cloneLineup, addStroke, undoStroke, clearDrawings, movePlayer, resetPositions, hasTactics, exportJSON, importJSON };
+return { uid, STAFF_ROLES, emptyLineup, getState, subscribe, subscribeAll, save, update, replaceState, resetAll, applyTheme, playerById, playerName, sortedPlayers, addPlayer, updatePlayer, removePlayer, staffById, staffName, sortedStaff, addStaff, updateStaff, removeStaff, toggleLineupStaff, lineupById, addLineup, removeLineup, tournamentById, sortedTournaments, tournamentGames, addTournament, updateTournament, removeTournament, addGroup, updateGroup, removeGroup, addGroupResult, removeGroupResult, drillById, sortedDrills, addDrill, updateDrill, removeDrill, matchById, addMatch, RATING_MIN, RATING_MAX, RATING_STEP, RATINGS, ratingLabel, fmtRating, clampRating, averageRating, scoreText, matchTeams, updateMatch, removeMatch, ensureTiming, startTiming, startNextPeriod, pauseTiming, endTiming, resetTiming, substitute, recordGoal, recordCard, updateTimingEvent, removeTimingEvents, removeResultEvent, moveTimingEvents, playersOnField, matchKickoff, isPlayed, sortedMatches, upcomingMatches, pastMatches, setFormation, assignToSlot, clearSlots, inSquad, toggleSquad, absentIds, lineupRole, cloneLineup, addStroke, undoStroke, clearDrawings, movePlayer, resetPositions, hasTactics, exportJSON, importJSON };
 };
 
 __mods['merge'] = () => {
@@ -4985,13 +5071,13 @@ __mods['tracking'] = () => {
 const { h, add, sheet, toast, confirmSheet, pressable, videoInfo } = __req('ui');
 const {
   matchById, update, playerById, getState,
-  startTiming, pauseTiming, endTiming, resetTiming, substitute,
+  startTiming, pauseTiming, endTiming, resetTiming, substitute, startNextPeriod,
   removeTimingEvents, moveTimingEvents, updateTimingEvent, ensureTiming, recordGoal, recordCard,
   removeResultEvent,
 } = __req('store');
 const {
-  clockSeconds, playingTimes, onField, substitutions, periodOf, totalSeconds,
-  matchEvents, goalsFrom, CARDS, fmtClock, fmtMinutes,
+  clockSeconds, playingTimes, onField, substitutions, totalSeconds, clockParts,
+  matchEvents, goalsFrom, CARDS, fmtClock, fmtMinutes, fmtExtra, fmtEventClock,
 } = __req('timing');
 // Kello päivittyy sekunnin välein ilman koko näkymän uudelleenpiirtoa.
 let ticker = null;
@@ -5010,9 +5096,20 @@ function trackingTab(match) {
   const at = () => clockSeconds(matchById(match.id)?.timing);
 
   /* --- Kello --- */
-  const clockEl = h('div', { class: 'clock', text: fmtClock(at()) });
-  const periodEl = h('div', { class: 'tiny muted bold', text: periodText(at(), timing) });
+  const parts = clockParts(timing, at());
+  const clockEl = h('div', { class: 'clock', text: fmtClock(parts.shown) });
+  // Jakson yli menevä aika näkyy erikseen lisäaikana, ei kellon lukemassa.
+  const extraEl = h('div', { class: 'extratime', text: parts.extra ? fmtExtra(parts.extra) : '' });
+  const periodEl = h('div', { class: 'tiny muted bold', text: periodText(timing, at()) });
   const running = timing.status === 'running';
+
+  // Seuraava jakso alkaa vasta valmentajan napautuksesta, jotta edellisen
+  // jakson lisäaika pysyy lisäaikana eikä valu seuraavan jakson puolelle.
+  const nextBtn = h('button', {
+    class: 'btn primary',
+    style: parts.canStartNext ? '' : 'display:none',
+    onclick: () => commit(startNextPeriod),
+  }, `Aloita ${Math.min(timing.periods, parts.period + 1)}. jakso`);
 
   // Unohtunut kello: varoitus, jos aikaa on kulunut selvästi otteluaikaa enemmän.
   const forgotten = timing.status === 'running' && at() > totalSeconds(timing) + 30 * 60;
@@ -5027,14 +5124,17 @@ function trackingTab(match) {
       h('span', { class: 'small bold ellip', style: 'max-width:38%', text: match.home ? (match.opponent || 'Vastustaja') : teamName })),
     periodEl,
     clockEl,
+    extraEl,
     forgotten
       ? h('span', { class: 'badge draw', text: 'Kello on käynyt pitkään – muista päättää ottelu' })
       : null,
+    timing.status === 'ended' ? null : nextBtn,
     timing.status === 'ended'
       ? h('span', { class: 'badge', text: 'Ottelu päättynyt' })
       : h('div', { class: 'btn-row' },
           h('button', {
-            class: running ? 'btn' : 'btn primary',
+            // Kun jakso on täynnä, pääteko on jakson vaihto – ei pelkkä jatkaminen.
+            class: running || parts.canStartNext ? 'btn' : 'btn primary',
             onclick: () => commit(running ? pauseTiming : startTiming),
           }, running ? 'Tauko' : (timing.status === 'paused' ? 'Jatka' : 'Käynnistä')),
           h('button', {
@@ -5124,8 +5224,12 @@ function trackingTab(match) {
       const live_ = matchById(match.id);
       if (!live_) { clearInterval(ticker); return; }
       const seconds = clockSeconds(live_.timing);
-      clockEl.textContent = fmtClock(seconds);
-      periodEl.textContent = periodText(seconds, live_.timing);
+      const live2 = clockParts(live_.timing, seconds);
+      clockEl.textContent = fmtClock(live2.shown);
+      extraEl.textContent = live2.extra ? fmtExtra(live2.extra) : '';
+      periodEl.textContent = periodText(live_.timing, seconds);
+      nextBtn.style.display = live2.canStartNext ? '' : 'none';
+      nextBtn.textContent = `Aloita ${Math.min(live_.timing.periods, live2.period + 1)}. jakso`;
       const current = playingTimes(live_.timing, seconds);
       for (const item of live) item.el.textContent = fmtMinutes(current.get(item.playerId) || 0);
     }, 1000);
@@ -5134,10 +5238,11 @@ function trackingTab(match) {
   return wrap;
 }
 
-const periodText = (seconds, timing) => {
-  const total = totalSeconds(timing);
-  if (seconds >= total) return 'Peliaika täynnä';
-  return `${periodOf(seconds, timing)}. jakso / ${timing.periods}`;
+const periodText = (timing, seconds) => {
+  const p = clockParts(timing, seconds);
+  if (p.full && p.last) return 'Peliaika täynnä';
+  if (p.full) return `${p.period}. jakso täynnä`;
+  return `${p.period}. jakso / ${timing.periods}`;
 };
 
 /* ---------- Aloitusnäkymä ---------- */
@@ -5283,7 +5388,8 @@ function eventList(match, commit, { editable = false } = {}) {
       class: `card row event${ours ? '' : ' away'}${ourGoal ? ' ourgoal' : ''}`,
       onclick: editable ? () => openEventSheet(match, e, commit) : null,
     },
-      h('span', { class: 'numchip tnum', style: 'width:auto;padding:0 8px', text: fmtClock(e.at) }),
+      h('span', { class: 'numchip tnum', style: 'width:auto;padding:0 8px',
+        text: fmtEventClock(e.at, match.timing) }),
       h('span', { class: 'grow' }, pairedSub ? subText(next.playerId, e.playerId) : eventText(match, e)),
       clip ? h('span', {
         class: 'videobtn', role: 'button', tabindex: '0',

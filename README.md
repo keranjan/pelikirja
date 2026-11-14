@@ -122,6 +122,11 @@ kokoonpano mahtuu ruudulle ilman vierittämistä myös tabletilla.
 **Otteluseuranta**
 - Ottelukello, joka käynnistetään alkuvihellyksestä; avauskokoonpano merkitään
   automaattisesti kentälle
+- Kello ei vieri jakson yli: 35 minuutin jaksolla 37 minuuttia näkyy lukemana
+  35:00 ja sen alla lisäaikana +2:00. Sama koskee ottelun loppua.
+- Seuraava jakso alkaa Aloita 2. jakso -painikkeesta, jolloin kello jatkaa
+  jakson rajalta eikä lisäaika valu seuraavaan jaksoon
+- Lisäajalla kirjatut tapahtumat näkyvät aikajanalla muodossa 35+2:11
 - Maalit molemmille joukkueille: omat kirjataan pelaajalle ja halutessa
   syöttäjälle, vastustajan maalit joukkueelle
 - Keltaiset ja punaiset kortit; punainen kortti vie oman pelaajan myös pois

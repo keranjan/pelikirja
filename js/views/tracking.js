@@ -2,13 +2,13 @@
 import { h, add, sheet, toast, confirmSheet, pressable, videoInfo } from '../ui.js';
 import {
   matchById, update, playerById, getState,
-  startTiming, pauseTiming, endTiming, resetTiming, substitute,
+  startTiming, pauseTiming, endTiming, resetTiming, substitute, startNextPeriod,
   removeTimingEvents, moveTimingEvents, updateTimingEvent, ensureTiming, recordGoal, recordCard,
   removeResultEvent,
 } from '../store.js';
 import {
-  clockSeconds, playingTimes, onField, substitutions, periodOf, totalSeconds,
-  matchEvents, goalsFrom, CARDS, fmtClock, fmtMinutes,
+  clockSeconds, playingTimes, onField, substitutions, totalSeconds, clockParts,
+  matchEvents, goalsFrom, CARDS, fmtClock, fmtMinutes, fmtExtra, fmtEventClock,
 } from '../timing.js';
 
 // Kello päivittyy sekunnin välein ilman koko näkymän uudelleenpiirtoa.
@@ -28,9 +28,20 @@ export function trackingTab(match) {
   const at = () => clockSeconds(matchById(match.id)?.timing);
 
   /* --- Kello --- */
-  const clockEl = h('div', { class: 'clock', text: fmtClock(at()) });
-  const periodEl = h('div', { class: 'tiny muted bold', text: periodText(at(), timing) });
+  const parts = clockParts(timing, at());
+  const clockEl = h('div', { class: 'clock', text: fmtClock(parts.shown) });
+  // Jakson yli menevä aika näkyy erikseen lisäaikana, ei kellon lukemassa.
+  const extraEl = h('div', { class: 'extratime', text: parts.extra ? fmtExtra(parts.extra) : '' });
+  const periodEl = h('div', { class: 'tiny muted bold', text: periodText(timing, at()) });
   const running = timing.status === 'running';
+
+  // Seuraava jakso alkaa vasta valmentajan napautuksesta, jotta edellisen
+  // jakson lisäaika pysyy lisäaikana eikä valu seuraavan jakson puolelle.
+  const nextBtn = h('button', {
+    class: 'btn primary',
+    style: parts.canStartNext ? '' : 'display:none',
+    onclick: () => commit(startNextPeriod),
+  }, `Aloita ${Math.min(timing.periods, parts.period + 1)}. jakso`);
 
   // Unohtunut kello: varoitus, jos aikaa on kulunut selvästi otteluaikaa enemmän.
   const forgotten = timing.status === 'running' && at() > totalSeconds(timing) + 30 * 60;
@@ -45,14 +56,17 @@ export function trackingTab(match) {
       h('span', { class: 'small bold ellip', style: 'max-width:38%', text: match.home ? (match.opponent || 'Vastustaja') : teamName })),
     periodEl,
     clockEl,
+    extraEl,
     forgotten
       ? h('span', { class: 'badge draw', text: 'Kello on käynyt pitkään – muista päättää ottelu' })
       : null,
+    timing.status === 'ended' ? null : nextBtn,
     timing.status === 'ended'
       ? h('span', { class: 'badge', text: 'Ottelu päättynyt' })
       : h('div', { class: 'btn-row' },
           h('button', {
-            class: running ? 'btn' : 'btn primary',
+            // Kun jakso on täynnä, pääteko on jakson vaihto – ei pelkkä jatkaminen.
+            class: running || parts.canStartNext ? 'btn' : 'btn primary',
             onclick: () => commit(running ? pauseTiming : startTiming),
           }, running ? 'Tauko' : (timing.status === 'paused' ? 'Jatka' : 'Käynnistä')),
           h('button', {
@@ -142,8 +156,12 @@ export function trackingTab(match) {
       const live_ = matchById(match.id);
       if (!live_) { clearInterval(ticker); return; }
       const seconds = clockSeconds(live_.timing);
-      clockEl.textContent = fmtClock(seconds);
-      periodEl.textContent = periodText(seconds, live_.timing);
+      const live2 = clockParts(live_.timing, seconds);
+      clockEl.textContent = fmtClock(live2.shown);
+      extraEl.textContent = live2.extra ? fmtExtra(live2.extra) : '';
+      periodEl.textContent = periodText(live_.timing, seconds);
+      nextBtn.style.display = live2.canStartNext ? '' : 'none';
+      nextBtn.textContent = `Aloita ${Math.min(live_.timing.periods, live2.period + 1)}. jakso`;
       const current = playingTimes(live_.timing, seconds);
       for (const item of live) item.el.textContent = fmtMinutes(current.get(item.playerId) || 0);
     }, 1000);
@@ -152,10 +170,11 @@ export function trackingTab(match) {
   return wrap;
 }
 
-const periodText = (seconds, timing) => {
-  const total = totalSeconds(timing);
-  if (seconds >= total) return 'Peliaika täynnä';
-  return `${periodOf(seconds, timing)}. jakso / ${timing.periods}`;
+const periodText = (timing, seconds) => {
+  const p = clockParts(timing, seconds);
+  if (p.full && p.last) return 'Peliaika täynnä';
+  if (p.full) return `${p.period}. jakso täynnä`;
+  return `${p.period}. jakso / ${timing.periods}`;
 };
 
 /* ---------- Aloitusnäkymä ---------- */
@@ -301,7 +320,8 @@ export function eventList(match, commit, { editable = false } = {}) {
       class: `card row event${ours ? '' : ' away'}${ourGoal ? ' ourgoal' : ''}`,
       onclick: editable ? () => openEventSheet(match, e, commit) : null,
     },
-      h('span', { class: 'numchip tnum', style: 'width:auto;padding:0 8px', text: fmtClock(e.at) }),
+      h('span', { class: 'numchip tnum', style: 'width:auto;padding:0 8px',
+        text: fmtEventClock(e.at, match.timing) }),
       h('span', { class: 'grow' }, pairedSub ? subText(next.playerId, e.playerId) : eventText(match, e)),
       clip ? h('span', {
         class: 'videobtn', role: 'button', tabindex: '0',

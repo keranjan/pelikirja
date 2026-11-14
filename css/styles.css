@@ -485,6 +485,14 @@ a.btn { text-decoration: none; }
   font-family: var(--display); font-size: 54px; font-weight: 800;
   font-variant-numeric: tabular-nums; letter-spacing: -0.03em; line-height: 1;
 }
+/* Lisäaika kellon alla: näkyy vain, kun jakso on venynyt yli. */
+.extratime {
+  font-family: var(--display); font-size: 22px; font-weight: 800;
+  font-variant-numeric: tabular-nums; line-height: 1; color: var(--amber);
+  margin-top: -4px;
+}
+.extratime:empty { display: none; }
+
 .segmented.four button { font-size: 12.5px; padding-left: 2px; padding-right: 2px; }
 @media (min-width: 720px) {
   .clock { font-size: 64px; }

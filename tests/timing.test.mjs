@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import {
   emptyTiming, clockSeconds, playingTimes, onField, substitutions, periodOf, fmtClock,
+  clockParts, fmtExtra, fmtEventClock, periodStarts,
 } from '../js/timing.js';
 
 let checks = 0;
@@ -76,6 +77,83 @@ check('kello muotoillaan mm:ss', () => {
   assert.equal(fmtClock(0), '00:00');
   assert.equal(fmtClock(65), '01:05');
   assert.equal(fmtClock(3725), '62:05');
+});
+
+/* ---------- Jaksot ja lisäaika ---------- */
+
+// 2 x 35 min: kello pysähtyy jakson rajalle ja yli menevä aika on lisäaikaa.
+const half = (elapsed, starts = [0]) =>
+  ({ ...emptyTiming(2, 35), status: 'paused', elapsed, periodStarts: starts });
+
+check('kesken jakson kello juoksee normaalisti', () => {
+  const p = clockParts(half(20 * 60));
+  assert.deepEqual([p.period, p.shown, p.extra, p.full], [1, 1200, 0, false]);
+});
+
+check('ensimmäisen jakson yli mennyt aika on lisäaikaa', () => {
+  const p = clockParts(half(37 * 60));
+  assert.equal(p.period, 1);
+  assert.equal(fmtClock(p.shown), '35:00');
+  assert.equal(fmtExtra(p.extra), '+2:00');
+  assert.equal(p.canStartNext, true);
+});
+
+check('tasan jakson lopussa lisäaikaa ei vielä ole', () => {
+  const p = clockParts(half(35 * 60));
+  assert.equal(p.extra, 0);
+  assert.equal(p.full, true);
+});
+
+check('toinen jakso jatkuu jakson rajalta, ei lisäajan päältä', () => {
+  // Toinen jakso aloitettiin 37 minuutin kohdalla; 80 s myöhemmin kello on 36:20.
+  const t = half(37 * 60 + 80, [0, 37 * 60]);
+  const p = clockParts(t);
+  assert.equal(p.period, 2);
+  assert.equal(fmtClock(p.shown), '36:20');
+  assert.equal(p.extra, 0);
+});
+
+check('ottelun lopussa lisäaika lasketaan samalla tavalla', () => {
+  const t = half(37 * 60 + 37 * 60, [0, 37 * 60]);
+  const p = clockParts(t);
+  assert.equal(p.period, 2);
+  assert.equal(fmtClock(p.shown), '70:00');
+  assert.equal(fmtExtra(p.extra), '+2:00');
+  assert.equal(p.last, true);
+  assert.equal(p.canStartNext, false);   // viimeisen jakson jälkeen ei uutta jaksoa
+});
+
+check('tapahtuman hetki näkyy lisäaikana', () => {
+  const t = half(40 * 60, [0]);
+  assert.equal(fmtEventClock(36 * 60 + 11, t), '35+1:11');
+  assert.equal(fmtEventClock(20 * 60, t), '20:00');
+});
+
+check('toisen jakson tapahtuma näkyy jakson rajalta laskettuna', () => {
+  const t = half(50 * 60, [0, 37 * 60]);
+  assert.equal(fmtEventClock(38 * 60, t), '36:00');
+  assert.equal(fmtEventClock(36 * 60, t), '35+1:00');
+});
+
+check('jaksojen alut siivotaan ja rajataan jaksojen määrään', () => {
+  const t = { ...emptyTiming(2, 35), periodStarts: [2220, 0, 4000, null] };
+  assert.deepEqual(periodStarts(t), [0, 2220]);
+});
+
+check('vanha ottelu ilman jaksotietoa näkyy entisellään', () => {
+  // Ennen jaksokirjausta kello juoksi yhtenäisenä: 40 min on toisen jakson 40:00.
+  const t = { ...emptyTiming(2, 35), status: 'paused', elapsed: 40 * 60 };
+  delete t.periodStarts;
+  const p = clockParts(t);
+  assert.equal(p.period, 2);
+  assert.equal(p.shown, 40 * 60);
+  assert.equal(p.extra, 0);
+  assert.deepEqual(periodStarts(t), [0, 35 * 60]);
+});
+
+check('lisäaika muotoillaan minuutteina ja sekunteina', () => {
+  assert.equal(fmtExtra(0), '+0:00');
+  assert.equal(fmtExtra(131), '+2:11');
 });
 
 console.log(`OK – peliajan laskenta (${checks} tarkistusta)`);

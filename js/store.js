@@ -3,7 +3,7 @@ import { getFormation } from './formations.js';
 import { emptyDrill } from './drills.js';
 import { emptyTournament, emptyGroup } from './tournaments.js';
 import { DEFAULT_TEAM_NAME } from './merge.js';
-import { emptyTiming, clockSeconds, onField } from './timing.js';
+import { emptyTiming, clockSeconds, onField, periodStarts } from './timing.js';
 
 const KEY = 'pelikirja.v1';
 const listeners = new Set();   // näkymän uudelleenpiirto
@@ -460,6 +460,21 @@ export function startTiming(match) {
       .filter(Boolean)
       .map((playerId) => ({ id: uid(), at: 0, type: 'in', playerId }));
   }
+  if (t.status !== 'running') {
+    t.startedAt = Date.now();
+    t.status = 'running';
+  }
+}
+
+/**
+ * Aloittaa seuraavan jakson: edellisen jakson lisäaika päättyy ja kello
+ * jatkaa uuden jakson alusta. Kello lähtee samalla käyntiin.
+ */
+export function startNextPeriod(match) {
+  const t = ensureTiming(match);
+  const starts = periodStarts(t);
+  if (starts.length >= (t.periods || 2)) return;
+  t.periodStarts = [...starts, clockSeconds(t)];
   if (t.status !== 'running') {
     t.startedAt = Date.now();
     t.status = 'running';
