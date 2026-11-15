@@ -4,6 +4,7 @@ import { h, add, sheet, toast, confirmSheet, initials } from '../ui.js';
 import { ROLES, ROLE_NAMES } from '../formations.js';
 import {
   getState, sortedPlayers, addPlayer, updatePlayer, removePlayer,
+  archivePlayer, restorePlayer,
   sortedStaff, addStaff, updateStaff, removeStaff, STAFF_ROLES,
 } from '../store.js';
 
@@ -26,17 +27,20 @@ export function playersView() {
     };
   }
 
-  const active = players.filter((p) => p.active !== false);
-  const inactive = players.filter((p) => p.active === false);
+  const roster = players.filter((p) => !p.archived);
+  const active = roster.filter((p) => p.active !== false);
+  const inactive = roster.filter((p) => p.active === false);
+  const archived = players.filter((p) => p.archived);
 
   // Lyhyet pelipaikkakoodit pitävät rivin kapeana myös puhelimessa.
   const card = (p) => h('button', {
     class: 'card row compact', onclick: () => openPlayerSheet(p),
   },
-    h('span', { class: 'numchip accent sm', text: p.number ?? '–' }),
+    h('span', { class: `numchip sm${p.archived ? '' : ' accent'}`, text: p.number ?? '–' }),
     h('span', { class: 'grow' },
       h('div', { class: 'bold ellip', text: p.name }),
       h('div', { class: 'tiny muted ellip', text: (p.roles || []).join(' · ') || 'Ei pelipaikkoja' })),
+    p.archived ? h('span', { class: 'badge', text: 'Arkistoitu' }) : null,
     h('span', { class: 'muted', text: '›' }));
 
   body.append(h('div', { class: 'section-title', text: `Pelaajat (${active.length})` }));
@@ -45,6 +49,14 @@ export function playersView() {
   if (inactive.length) {
     body.append(h('div', { class: 'section-title', text: `Ei käytettävissä (${inactive.length})` }));
     body.append(h('div', { class: 'cards tight' }, inactive.map(card)));
+  }
+
+  // Arkistoidut eivät ole enää ryhmässä, mutta heidän historiansa säilyy.
+  if (archived.length) {
+    body.append(h('div', { class: 'section-title', text: `Arkistoidut (${archived.length})` }));
+    body.append(h('div', { class: 'cards tight' }, archived.map(card)));
+    body.append(h('p', { class: 'tiny muted', style: 'margin:8px 2px 0',
+      text: 'Arkistoituja ei voi valita kokoonpanoon, mutta heidän maalinsa, syöttönsä ja peliaikansa säilyvät tilastoissa.' }));
   }
 
   body.append(h('div', { class: 'section-title', text: `Valmentajat ja toimihenkilöt (${staff.length})` }));
@@ -161,7 +173,8 @@ export function openPlayerSheet(player) {
         h('label', { class: 'field', style: 'flex:1' }, h('span', { text: 'Pelinumero' }), numInput),
         h('label', { class: 'field', style: 'flex:1' }, h('span', { text: 'Vahvempi jalka' }), footSel)),
       h('label', { class: 'field' }, h('span', { text: 'Pelipaikat' }), chips),
-      h('label', { class: 'field', style: 'margin-top:12px' }, h('span', { text: 'Tilanne' }), availToggle),
+      player?.archived ? null
+        : h('label', { class: 'field', style: 'margin-top:12px' }, h('span', { text: 'Tilanne' }), availToggle),
       h('label', { class: 'field' }, h('span', { text: 'Muistiinpanot' }), notesInput),
       h('button', {
         class: 'btn primary',
@@ -181,16 +194,49 @@ export function openPlayerSheet(player) {
           close();
         },
       }, isNew ? 'Lisää pelaaja' : 'Tallenna'),
-      isNew ? null : h('button', {
-        class: 'btn danger', style: 'margin-top:10px',
-        onclick: async () => {
-          if (await confirmSheet('Poista pelaaja', `Poistetaanko ${player.name}? Pelaaja poistuu myös kokoonpanoista ja tilastoista.`)) {
-            removePlayer(player.id);
-            toast('Pelaaja poistettu');
-          }
-        },
-      }, 'Poista pelaaja'));
+      isNew ? null : playerExit(player, close));
 
     if (isNew) setTimeout(() => nameInput.focus(), 60);
   });
+}
+
+/**
+ * Pelaajan poistuminen ryhmästä. Arkistointi on oletus: historia säilyy ja
+ * pelaajan voi palauttaa. Lopullinen poisto on tarjolla vasta arkistoidulle.
+ */
+function playerExit(player, close) {
+  if (!player.archived) {
+    return h('button', {
+      class: 'btn danger', style: 'margin-top:10px',
+      onclick: async () => {
+        if (await confirmSheet('Arkistoi pelaaja',
+          `Arkistoidaanko ${player.name}? Hän poistuu ryhmästä ja tulevien otteluiden kokoonpanoista, `
+          + 'mutta pelatut ottelut, maalit ja peliajat säilyvät tilastoissa.', 'Arkistoi')) {
+          archivePlayer(player.id);
+          toast('Pelaaja arkistoitu');
+          close();
+        }
+      },
+    }, 'Arkistoi pelaaja');
+  }
+
+  return h('div', { class: 'stack', style: 'margin-top:10px;gap:10px' },
+    h('p', { class: 'tiny muted', style: 'margin:0',
+      text: 'Pelaaja on arkistoitu: häntä ei voi valita kokoonpanoon, mutta tilastot ja ottelutapahtumat säilyvät.' }),
+    h('button', {
+      class: 'btn',
+      onclick: () => { restorePlayer(player.id); toast('Pelaaja palautettu ryhmään'); close(); },
+    }, 'Palauta ryhmään'),
+    h('button', {
+      class: 'btn danger',
+      onclick: async () => {
+        if (await confirmSheet('Poista lopullisesti',
+          `Poistetaanko ${player.name} kokonaan? Nimi katoaa myös vanhoista otteluista ja tilastoista. `
+          + 'Ottelujen tulokset ja tapahtumat säilyvät, mutta ilman pelaajan nimeä.', 'Poista')) {
+          removePlayer(player.id);
+          toast('Pelaaja poistettu');
+          close();
+        }
+      },
+    }, 'Poista lopullisesti'));
 }

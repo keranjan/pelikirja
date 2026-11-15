@@ -4,7 +4,7 @@ import { icon } from '../icons.js';
 import { getFormation, formationsBySize, roleForPosition, POSITIONS } from '../formations.js';
 import {
   getState, playerById, sortedPlayers, setFormation, assignToSlot, clearSlots,
-  toggleSquad, inSquad, lineupRole,
+  toggleSquad, inSquad, lineupRole, isSelectable,
   addStroke, undoStroke, clearDrawings, movePlayer, resetPositions, update,
   sortedStaff, staffById, toggleLineupStaff, STAFF_ROLES,
 } from '../store.js';
@@ -525,7 +525,7 @@ function openPicker(lineup, slotIndex, commit) {
   const current = lineup.slots[slotIndex];
 
   sheet(`${POSITIONS[slot.pos] || slot.pos}`, (body, close) => {
-    const all = sortedPlayers(getState().players.filter((p) => p.active !== false));
+    const all = sortedPlayers(getState().players.filter(isSelectable));
     // Kun ryhmä on valittu, kentälle ehdotetaan vain mukaan merkittyjä pelaajia.
     const squad = all.filter((p) => inSquad(lineup, p.id));
     const players = squad.length ? squad : all;
@@ -589,7 +589,7 @@ function openSquadSheet(lineup, commit) {
   sheet('Hallitse ryhmää', (body) => {
     const draw = () => {
       body.replaceChildren();
-      const players = sortedPlayers(getState().players.filter((p) => p.active !== false));
+      const players = sortedPlayers(getState().players.filter(isSelectable));
       if (!players.length) {
         body.append(h('p', { class: 'muted', text: 'Lisää ensin pelaajia Ryhmä-välilehdellä.' }));
         return;
@@ -664,7 +664,7 @@ function openStaffPicker(lineup, commit) {
 function autoFill(lineup) {
   const formation = getFormation(lineup.formation);
   const used = new Set(lineup.slots.filter(Boolean));
-  const free = getState().players.filter((p) => p.active !== false && !used.has(p.id));
+  const free = getState().players.filter((p) => isSelectable(p) && !used.has(p.id));
   // Kun ryhmä on valittu, täyttö käyttää vain penkillä olevia mukaan merkittyjä.
   // Ilman ryhmävalintaa käytetään kaikkia vapaita pelaajia.
   const squad = free.filter((p) => inSquad(lineup, p.id));

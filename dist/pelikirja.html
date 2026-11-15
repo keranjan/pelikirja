@@ -2038,18 +2038,54 @@ function updatePlayer(id, data) {
   });
 }
 
+/** Valittavissa kokoonpanoon: ei arkistoitu eikä merkitty poissaolevaksi. */
+const isSelectable = (p) => !!p && p.active !== false && !p.archived;
+
+/** Ryhmän nykyiset pelaajat: arkistoidut jäävät historiaan. */
+const rosterPlayers = (players = state.players) => players.filter((p) => !p.archived);
+
+const cleanLineup = (lu, id) => {
+  if (!lu) return;
+  lu.slots = lu.slots.map((v) => (v === id ? null : v));
+  lu.bench = lu.bench.filter((v) => v !== id);
+};
+
+/**
+ * Arkistoi pelaajan: hän katoaa kokoonpanovalinnoista ja tulevien otteluiden
+ * ryhmistä, mutta pelatut ottelut, tapahtumat ja tilastot säilyvät ennallaan.
+ */
+function archivePlayer(id) {
+  update((st) => {
+    const p = st.players.find((x) => x.id === id);
+    if (!p) return;
+    p.archived = true;
+    st.lineups.forEach((l) => cleanLineup(l.lineup, id));
+    st.matches.forEach((m) => { if (!isPlayed(m)) cleanLineup(m.lineup, id); });
+  });
+}
+
+/** Palauttaa arkistoidun pelaajan takaisin ryhmään. */
+function restorePlayer(id) {
+  update((st) => {
+    const p = st.players.find((x) => x.id === id);
+    if (p) delete p.archived;
+  });
+}
+
+/**
+ * Poistaa pelaajan lopullisesti. Ottelutapahtumat jäävät paikalleen, mutta
+ * nimi irrotetaan niistä, jottei tulos ja tapahtumalista mene ristiin.
+ */
 function removePlayer(id) {
   update((st) => {
     st.players = st.players.filter((p) => p.id !== id);
-    const clean = (lu) => {
-      if (!lu) return;
-      lu.slots = lu.slots.map((v) => (v === id ? null : v));
-      lu.bench = lu.bench.filter((v) => v !== id);
-    };
-    st.lineups.forEach((l) => clean(l.lineup));
+    st.lineups.forEach((l) => cleanLineup(l.lineup, id));
     st.matches.forEach((m) => {
-      clean(m.lineup);
-      if (m.result) m.result.events = m.result.events.filter((e) => e.scorerId !== id && e.assistId !== id);
+      cleanLineup(m.lineup, id);
+      for (const e of m.result?.events || []) {
+        if (e.scorerId === id) e.scorerId = null;
+        if (e.assistId === id) e.assistId = null;
+      }
     });
   });
 }
@@ -2509,7 +2545,7 @@ function toggleSquad(lineup, playerId) {
 
 /** Poissaolijat päätellään: käytettävissä olevat pelaajat, joita ei ole valittu ryhmään. */
 function absentIds(lineup, players = getState().players) {
-  return players.filter((p) => p.active !== false && !inSquad(lineup, p.id)).map((p) => p.id);
+  return players.filter((p) => isSelectable(p) && !inSquad(lineup, p.id)).map((p) => p.id);
 }
 
 /** Pelaajan tila tässä ottelussa: kentällä, penkillä vai poissa. */
@@ -2559,7 +2595,7 @@ function importJSON(text) {
   replaceState(data);
 }
 
-return { uid, STAFF_ROLES, emptyLineup, getState, subscribe, subscribeAll, save, update, replaceState, resetAll, applyTheme, playerById, playerName, sortedPlayers, addPlayer, updatePlayer, removePlayer, staffById, staffName, sortedStaff, addStaff, updateStaff, removeStaff, toggleLineupStaff, lineupById, addLineup, removeLineup, tournamentById, sortedTournaments, tournamentGames, addTournament, updateTournament, removeTournament, addGroup, updateGroup, removeGroup, addGroupResult, removeGroupResult, drillById, sortedDrills, addDrill, updateDrill, removeDrill, matchById, addMatch, RATING_MIN, RATING_MAX, RATING_STEP, RATINGS, ratingLabel, fmtRating, clampRating, averageRating, scoreText, matchTeams, updateMatch, removeMatch, ensureTiming, startTiming, startNextPeriod, pauseTiming, endTiming, resetTiming, substitute, recordGoal, recordCard, updateTimingEvent, removeTimingEvents, removeResultEvent, moveTimingEvents, playersOnField, matchKickoff, isPlayed, sortedMatches, upcomingMatches, pastMatches, setFormation, assignToSlot, clearSlots, inSquad, toggleSquad, absentIds, lineupRole, cloneLineup, addStroke, undoStroke, clearDrawings, movePlayer, resetPositions, hasTactics, exportJSON, importJSON };
+return { uid, STAFF_ROLES, emptyLineup, getState, subscribe, subscribeAll, save, update, replaceState, resetAll, applyTheme, playerById, playerName, sortedPlayers, addPlayer, updatePlayer, isSelectable, rosterPlayers, archivePlayer, restorePlayer, removePlayer, staffById, staffName, sortedStaff, addStaff, updateStaff, removeStaff, toggleLineupStaff, lineupById, addLineup, removeLineup, tournamentById, sortedTournaments, tournamentGames, addTournament, updateTournament, removeTournament, addGroup, updateGroup, removeGroup, addGroupResult, removeGroupResult, drillById, sortedDrills, addDrill, updateDrill, removeDrill, matchById, addMatch, RATING_MIN, RATING_MAX, RATING_STEP, RATINGS, ratingLabel, fmtRating, clampRating, averageRating, scoreText, matchTeams, updateMatch, removeMatch, ensureTiming, startTiming, startNextPeriod, pauseTiming, endTiming, resetTiming, substitute, recordGoal, recordCard, updateTimingEvent, removeTimingEvents, removeResultEvent, moveTimingEvents, playersOnField, matchKickoff, isPlayed, sortedMatches, upcomingMatches, pastMatches, setFormation, assignToSlot, clearSlots, inSquad, toggleSquad, absentIds, lineupRole, cloneLineup, addStroke, undoStroke, clearDrawings, movePlayer, resetPositions, hasTactics, exportJSON, importJSON };
 };
 
 __mods['merge'] = () => {
@@ -3499,7 +3535,7 @@ const { icon } = __req('icons');
 const { getFormation, formationsBySize, roleForPosition, POSITIONS } = __req('formations');
 const {
   getState, playerById, sortedPlayers, setFormation, assignToSlot, clearSlots,
-  toggleSquad, inSquad, lineupRole,
+  toggleSquad, inSquad, lineupRole, isSelectable,
   addStroke, undoStroke, clearDrawings, movePlayer, resetPositions, update,
   sortedStaff, staffById, toggleLineupStaff, STAFF_ROLES,
 } = __req('store');
@@ -4019,7 +4055,7 @@ function openPicker(lineup, slotIndex, commit) {
   const current = lineup.slots[slotIndex];
 
   sheet(`${POSITIONS[slot.pos] || slot.pos}`, (body, close) => {
-    const all = sortedPlayers(getState().players.filter((p) => p.active !== false));
+    const all = sortedPlayers(getState().players.filter(isSelectable));
     // Kun ryhmä on valittu, kentälle ehdotetaan vain mukaan merkittyjä pelaajia.
     const squad = all.filter((p) => inSquad(lineup, p.id));
     const players = squad.length ? squad : all;
@@ -4083,7 +4119,7 @@ function openSquadSheet(lineup, commit) {
   sheet('Hallitse ryhmää', (body) => {
     const draw = () => {
       body.replaceChildren();
-      const players = sortedPlayers(getState().players.filter((p) => p.active !== false));
+      const players = sortedPlayers(getState().players.filter(isSelectable));
       if (!players.length) {
         body.append(h('p', { class: 'muted', text: 'Lisää ensin pelaajia Ryhmä-välilehdellä.' }));
         return;
@@ -4158,7 +4194,7 @@ function openStaffPicker(lineup, commit) {
 function autoFill(lineup) {
   const formation = getFormation(lineup.formation);
   const used = new Set(lineup.slots.filter(Boolean));
-  const free = getState().players.filter((p) => p.active !== false && !used.has(p.id));
+  const free = getState().players.filter((p) => isSelectable(p) && !used.has(p.id));
   // Kun ryhmä on valittu, täyttö käyttää vain penkillä olevia mukaan merkittyjä.
   // Ilman ryhmävalintaa käytetään kaikkia vapaita pelaajia.
   const squad = free.filter((p) => inSquad(lineup, p.id));
@@ -5699,6 +5735,7 @@ const { h, add, sheet, toast, confirmSheet, initials } = __req('ui');
 const { ROLES, ROLE_NAMES } = __req('formations');
 const {
   getState, sortedPlayers, addPlayer, updatePlayer, removePlayer,
+  archivePlayer, restorePlayer,
   sortedStaff, addStaff, updateStaff, removeStaff, STAFF_ROLES,
 } = __req('store');
 function playersView() {
@@ -5720,17 +5757,20 @@ function playersView() {
     };
   }
 
-  const active = players.filter((p) => p.active !== false);
-  const inactive = players.filter((p) => p.active === false);
+  const roster = players.filter((p) => !p.archived);
+  const active = roster.filter((p) => p.active !== false);
+  const inactive = roster.filter((p) => p.active === false);
+  const archived = players.filter((p) => p.archived);
 
   // Lyhyet pelipaikkakoodit pitävät rivin kapeana myös puhelimessa.
   const card = (p) => h('button', {
     class: 'card row compact', onclick: () => openPlayerSheet(p),
   },
-    h('span', { class: 'numchip accent sm', text: p.number ?? '–' }),
+    h('span', { class: `numchip sm${p.archived ? '' : ' accent'}`, text: p.number ?? '–' }),
     h('span', { class: 'grow' },
       h('div', { class: 'bold ellip', text: p.name }),
       h('div', { class: 'tiny muted ellip', text: (p.roles || []).join(' · ') || 'Ei pelipaikkoja' })),
+    p.archived ? h('span', { class: 'badge', text: 'Arkistoitu' }) : null,
     h('span', { class: 'muted', text: '›' }));
 
   body.append(h('div', { class: 'section-title', text: `Pelaajat (${active.length})` }));
@@ -5739,6 +5779,14 @@ function playersView() {
   if (inactive.length) {
     body.append(h('div', { class: 'section-title', text: `Ei käytettävissä (${inactive.length})` }));
     body.append(h('div', { class: 'cards tight' }, inactive.map(card)));
+  }
+
+  // Arkistoidut eivät ole enää ryhmässä, mutta heidän historiansa säilyy.
+  if (archived.length) {
+    body.append(h('div', { class: 'section-title', text: `Arkistoidut (${archived.length})` }));
+    body.append(h('div', { class: 'cards tight' }, archived.map(card)));
+    body.append(h('p', { class: 'tiny muted', style: 'margin:8px 2px 0',
+      text: 'Arkistoituja ei voi valita kokoonpanoon, mutta heidän maalinsa, syöttönsä ja peliaikansa säilyvät tilastoissa.' }));
   }
 
   body.append(h('div', { class: 'section-title', text: `Valmentajat ja toimihenkilöt (${staff.length})` }));
@@ -5855,7 +5903,8 @@ function openPlayerSheet(player) {
         h('label', { class: 'field', style: 'flex:1' }, h('span', { text: 'Pelinumero' }), numInput),
         h('label', { class: 'field', style: 'flex:1' }, h('span', { text: 'Vahvempi jalka' }), footSel)),
       h('label', { class: 'field' }, h('span', { text: 'Pelipaikat' }), chips),
-      h('label', { class: 'field', style: 'margin-top:12px' }, h('span', { text: 'Tilanne' }), availToggle),
+      player?.archived ? null
+        : h('label', { class: 'field', style: 'margin-top:12px' }, h('span', { text: 'Tilanne' }), availToggle),
       h('label', { class: 'field' }, h('span', { text: 'Muistiinpanot' }), notesInput),
       h('button', {
         class: 'btn primary',
@@ -5875,18 +5924,51 @@ function openPlayerSheet(player) {
           close();
         },
       }, isNew ? 'Lisää pelaaja' : 'Tallenna'),
-      isNew ? null : h('button', {
-        class: 'btn danger', style: 'margin-top:10px',
-        onclick: async () => {
-          if (await confirmSheet('Poista pelaaja', `Poistetaanko ${player.name}? Pelaaja poistuu myös kokoonpanoista ja tilastoista.`)) {
-            removePlayer(player.id);
-            toast('Pelaaja poistettu');
-          }
-        },
-      }, 'Poista pelaaja'));
+      isNew ? null : playerExit(player, close));
 
     if (isNew) setTimeout(() => nameInput.focus(), 60);
   });
+}
+
+/**
+ * Pelaajan poistuminen ryhmästä. Arkistointi on oletus: historia säilyy ja
+ * pelaajan voi palauttaa. Lopullinen poisto on tarjolla vasta arkistoidulle.
+ */
+function playerExit(player, close) {
+  if (!player.archived) {
+    return h('button', {
+      class: 'btn danger', style: 'margin-top:10px',
+      onclick: async () => {
+        if (await confirmSheet('Arkistoi pelaaja',
+          `Arkistoidaanko ${player.name}? Hän poistuu ryhmästä ja tulevien otteluiden kokoonpanoista, `
+          + 'mutta pelatut ottelut, maalit ja peliajat säilyvät tilastoissa.', 'Arkistoi')) {
+          archivePlayer(player.id);
+          toast('Pelaaja arkistoitu');
+          close();
+        }
+      },
+    }, 'Arkistoi pelaaja');
+  }
+
+  return h('div', { class: 'stack', style: 'margin-top:10px;gap:10px' },
+    h('p', { class: 'tiny muted', style: 'margin:0',
+      text: 'Pelaaja on arkistoitu: häntä ei voi valita kokoonpanoon, mutta tilastot ja ottelutapahtumat säilyvät.' }),
+    h('button', {
+      class: 'btn',
+      onclick: () => { restorePlayer(player.id); toast('Pelaaja palautettu ryhmään'); close(); },
+    }, 'Palauta ryhmään'),
+    h('button', {
+      class: 'btn danger',
+      onclick: async () => {
+        if (await confirmSheet('Poista lopullisesti',
+          `Poistetaanko ${player.name} kokonaan? Nimi katoaa myös vanhoista otteluista ja tilastoista. `
+          + 'Ottelujen tulokset ja tapahtumat säilyvät, mutta ilman pelaajan nimeä.', 'Poista')) {
+          removePlayer(player.id);
+          toast('Pelaaja poistettu');
+          close();
+        }
+      },
+    }, 'Poista lopullisesti'));
 }
 
 return { playersView, openStaffSheet, openPlayerSheet };
@@ -7074,7 +7156,8 @@ function statsView() {
         tracked.length ? h('th', { text: 'Min' }) : null,
         h('th', { text: 'M' }), h('th', { text: 'S' }))),
       h('tbody', {}, ...rows.map((r) => h('tr', {},
-        h('td', {}, h('span', { class: 'bold', text: r.p.name })),
+        h('td', {}, h('span', { class: 'bold', text: r.p.name }),
+          r.p.archived ? h('div', { class: 'tiny muted', text: 'arkistoitu' }) : null),
         h('td', { text: String(r.starts) }),
         h('td', { text: String(r.subs) }),
         tracked.length ? h('td', { class: 'bold', text: String(r.minutes) }) : null,

@@ -40,6 +40,11 @@ kokoonpano mahtuu ruudulle ilman vierittämistä myös tabletilla.
 - Pelaajakortti: nimi, pelinumero, vahvempi jalka, muistiinpanot
 - Pelipaikat (MV, LP, KP, AKK, KK, YKK, LH, KH) – sovellus ehdottaa niiden perusteella sopivia pelaajia
 - Merkintä "ei käytettävissä" pidempiaikaisille poissaoloille
+- Joukkueesta lähtevä pelaaja arkistoidaan: hän katoaa kokoonpanovalinnoista
+  ja tulevien otteluiden ryhmistä, mutta pelatut ottelut, maalit, syötöt ja
+  peliajat säilyvät tilastoissa. Arkistoidun voi palauttaa ryhmään, ja hänet
+  voi halutessaan poistaa myös lopullisesti – silloinkaan ottelujen tulokset
+  ja tapahtumat eivät katoa, vaan niistä irtoaa vain pelaajan nimi
 - Valmentajat ja toimihenkilöt omana ryhmänään: nimi, tehtävä
   (päävalmentaja, valmentaja, maalivahtivalmentaja, joukkueenjohtaja,
   huoltaja, muu), puhelin ja muistiinpanot

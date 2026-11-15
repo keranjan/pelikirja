@@ -120,8 +120,8 @@ await page.locator('#view .card').first().click();
 await page.waitForTimeout(250);
 const strayEdit = await strayText('#overlay');
 if (strayEdit) { console.error(`Pelaajan muokkauksessa lukee "${strayEdit}"`); process.exit(1); }
-if (!(await page.locator('#overlay .btn.danger', { hasText: 'Poista pelaaja' }).count())) {
-  console.error('Poista pelaaja -painike puuttuu muokkauksesta'); process.exit(1);
+if (!(await page.locator('#overlay .btn.danger', { hasText: 'Arkistoi pelaaja' }).count())) {
+  console.error('Arkistoi pelaaja -painike puuttuu muokkauksesta'); process.exit(1);
 }
 await page.locator('#overlay .iconbtn').first().click();
 await page.waitForTimeout(200);
@@ -1783,6 +1783,134 @@ for (const [label, size] of [['tabletti pysty', { width: 800, height: 1280 }],
   console.log('kadonnut valmentaja näkyy listalla ja on poistettavissa');
   await ctx4.close();
 }
+
+// --- Pelaajan arkistointi: historia säilyy, kokoonpanoon ei pääse ---
+{
+  const ctx5 = await browser.newContext({ viewport: { width: 390, height: 844 }, locale: 'fi-FI' });
+  const ap = await ctx5.newPage();
+  ap.on('pageerror', (e) => errors.push('arkistointi: ' + e.message));
+  await ap.goto('http://localhost:8777/index.html');
+  await ap.evaluate(() => {
+    const players = Array.from({ length: 8 }, (_, i) => ({
+      id: 'p' + i, name: 'Pelaaja ' + i, number: i + 1, roles: ['KK'], active: true }));
+    const lineup = (slots, bench = []) => ({ formation: '8-2-3-2', slots, bench, positions: {}, drawings: [], staff: [] });
+    localStorage.setItem('pelikirja.v1', JSON.stringify({
+      version: 1, team: { name: 'Ilves', season: '2026' }, players, lineups: [], staff: [], drills: [], tournaments: [],
+      matches: [
+        // Pelattu ottelu: maali seurannasta ja vanhan mallin maali syöttäjineen.
+        { id: 'm1', date: '2026-05-01', time: '12:00', opponent: 'FC Testi', home: true,
+          venue: '', type: 'ottelu', videoUrl: '', notes: '',
+          lineup: lineup(players.map((p) => p.id)),
+          timing: { status: 'ended', startedAt: null, elapsed: 3000, periods: 2, periodMinutes: 25,
+            periodStarts: [0, 1500], events: [
+              ...players.map((p, i) => ({ id: 'in' + i, at: 0, type: 'in', playerId: p.id })),
+              { id: 'g1', at: 600, type: 'goal', team: 'us', playerId: 'p0', assistId: 'p1' }] },
+          result: { gf: 2, ga: 0, rating: null, ratingMax: 10, notes: '',
+            events: [{ id: 'l1', minute: 20, scorerId: 'p2', assistId: 'p0' }] } },
+        // Tuleva ottelu: arkistoinnin pitää siivota pelaaja pois ryhmästä.
+        { id: 'm2', date: '2099-05-01', time: '12:00', opponent: 'FC Tuleva', home: true,
+          venue: '', type: 'ottelu', videoUrl: '', notes: '', timing: null,
+          lineup: lineup(players.map((p) => p.id), []) },
+      ],
+    }));
+  });
+  await ap.reload();
+  await ap.waitForTimeout(500);
+
+  const read = () => ap.evaluate(() => JSON.parse(localStorage.getItem('pelikirja.v1')));
+  const archive = async (name) => {
+    await ap.evaluate(() => { location.hash = '#/pelaajat'; });
+    await ap.waitForTimeout(350);
+    await ap.locator('#view .card.row', { hasText: name }).first().click();
+    await ap.waitForTimeout(350);
+    await ap.locator('#overlay .btn', { hasText: 'Arkistoi pelaaja' }).click();
+    await ap.waitForTimeout(350);
+    await ap.locator('#overlay .btn.danger', { hasText: 'Arkistoi' }).click();
+    await ap.waitForTimeout(400);
+  };
+  await archive('Pelaaja 0');
+
+  let st5 = await read();
+  const archived = st5.players.find((p) => p.id === 'p0');
+  if (!archived || archived.archived !== true || st5.players.length !== 8) {
+    console.error('Arkistointi ei tallentunut: ' + JSON.stringify(archived)); process.exit(1);
+  }
+  const played = st5.matches.find((m) => m.id === 'm1');
+  const upcoming = st5.matches.find((m) => m.id === 'm2');
+  if (!played.lineup.slots.includes('p0')) {
+    console.error('Arkistointi poisti pelaajan pelatusta ottelusta'); process.exit(1);
+  }
+  if (played.timing.events.some((e) => e.type === 'goal' && e.playerId !== 'p0')
+      || played.result.events.length !== 1 || played.result.events[0].assistId !== 'p0') {
+    console.error('Arkistointi kosketti ottelun tapahtumia: ' + JSON.stringify(played.result.events)); process.exit(1);
+  }
+  if (upcoming.lineup.slots.includes('p0')) {
+    console.error('Arkistoitu pelaaja jäi tulevan ottelun kokoonpanoon'); process.exit(1);
+  }
+
+  // Ryhmässä oma osio, eikä kokoonpanovalinnassa enää tarjolla
+  const titles = await ap.locator('#view .section-title').allTextContents();
+  if (!titles.some((t2) => t2.startsWith('Arkistoidut (1)'))) {
+    console.error('Arkistoidut-osio puuttuu: ' + JSON.stringify(titles)); process.exit(1);
+  }
+  await ap.screenshot({ path: `${SHOT}/17-arkistoitu.png` });
+  await ap.evaluate(() => { location.hash = '#/ottelu/m2'; });
+  await ap.waitForTimeout(500);
+  await ap.locator('#view button.btn', { hasText: 'Hallitse ryhmää' }).first().click();
+  await ap.waitForTimeout(400);
+  const offered = (await ap.locator('#overlay .card.pick .bold').allTextContents()).map((n) => n.trim());
+  if (offered.includes('Pelaaja 0')) {
+    console.error('Arkistoitu pelaaja tarjottiin ryhmään: ' + JSON.stringify(offered)); process.exit(1);
+  }
+  if (!offered.includes('Pelaaja 1') || offered.length !== 7) {
+    console.error('Ryhmävalinnasta katosi muita pelaajia: ' + JSON.stringify(offered)); process.exit(1);
+  }
+  await ap.locator('#overlay .iconbtn').first().click();
+  await ap.waitForTimeout(250);
+
+  // Tilastoissa historia on tallella
+  await ap.evaluate(() => { location.hash = '#/tilastot'; });
+  await ap.waitForTimeout(450);
+  const statRow = await ap.locator('#view table.stats tbody tr', { hasText: 'Pelaaja 0' }).first()
+    .locator('td').allTextContents();
+  if (!statRow.length || !statRow.some((c) => c.includes('arkistoitu'))) {
+    console.error('Arkistoitu pelaaja katosi tilastoista: ' + JSON.stringify(statRow)); process.exit(1);
+  }
+  if (Number(statRow[statRow.length - 2]) < 1) {
+    console.error('Arkistoidun maalit katosivat tilastoista: ' + JSON.stringify(statRow)); process.exit(1);
+  }
+
+  // Palautus takaisin ryhmään
+  await ap.evaluate(() => { location.hash = '#/pelaajat'; });
+  await ap.waitForTimeout(350);
+  await ap.locator('#view .card.row', { hasText: 'Pelaaja 0' }).first().click();
+  await ap.waitForTimeout(350);
+  await ap.locator('#overlay .btn', { hasText: 'Palauta ryhmään' }).click();
+  await ap.waitForTimeout(400);
+  st5 = await read();
+  if (st5.players.find((p) => p.id === 'p0').archived) {
+    console.error('Palautus ryhmään ei toiminut'); process.exit(1);
+  }
+
+  // Lopullinen poisto jättää maalin paikalleen, mutta irrottaa nimen
+  await archive('Pelaaja 0');
+  await ap.locator('#view .card.row', { hasText: 'Pelaaja 0' }).first().click();
+  await ap.waitForTimeout(350);
+  await ap.locator('#overlay .btn.danger', { hasText: 'Poista lopullisesti' }).click();
+  await ap.waitForTimeout(350);
+  await ap.locator('#overlay .btn.danger', { hasText: 'Poista' }).last().click();
+  await ap.waitForTimeout(450);
+  st5 = await read();
+  const gone = st5.matches.find((m) => m.id === 'm1');
+  if (st5.players.some((p) => p.id === 'p0')) { console.error('Lopullinen poisto ei poistanut pelaajaa'); process.exit(1); }
+  if (gone.result.events.length !== 1 || gone.result.events[0].scorerId !== 'p2'
+      || gone.result.events[0].assistId !== null) {
+    console.error('Lopullinen poisto hävitti maalin: ' + JSON.stringify(gone.result.events)); process.exit(1);
+  }
+  console.log('arkistointi: historia säilyi, kokoonpanosta poissa, palautus ja lopullinen poisto toimivat');
+  await ctx5.close();
+}
+
 
 // --- Vanha tähtiarvosana muuttuu kouluasteikolle ---
 {

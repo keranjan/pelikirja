@@ -175,18 +175,54 @@ export function updatePlayer(id, data) {
   });
 }
 
+/** Valittavissa kokoonpanoon: ei arkistoitu eikä merkitty poissaolevaksi. */
+export const isSelectable = (p) => !!p && p.active !== false && !p.archived;
+
+/** Ryhmän nykyiset pelaajat: arkistoidut jäävät historiaan. */
+export const rosterPlayers = (players = state.players) => players.filter((p) => !p.archived);
+
+const cleanLineup = (lu, id) => {
+  if (!lu) return;
+  lu.slots = lu.slots.map((v) => (v === id ? null : v));
+  lu.bench = lu.bench.filter((v) => v !== id);
+};
+
+/**
+ * Arkistoi pelaajan: hän katoaa kokoonpanovalinnoista ja tulevien otteluiden
+ * ryhmistä, mutta pelatut ottelut, tapahtumat ja tilastot säilyvät ennallaan.
+ */
+export function archivePlayer(id) {
+  update((st) => {
+    const p = st.players.find((x) => x.id === id);
+    if (!p) return;
+    p.archived = true;
+    st.lineups.forEach((l) => cleanLineup(l.lineup, id));
+    st.matches.forEach((m) => { if (!isPlayed(m)) cleanLineup(m.lineup, id); });
+  });
+}
+
+/** Palauttaa arkistoidun pelaajan takaisin ryhmään. */
+export function restorePlayer(id) {
+  update((st) => {
+    const p = st.players.find((x) => x.id === id);
+    if (p) delete p.archived;
+  });
+}
+
+/**
+ * Poistaa pelaajan lopullisesti. Ottelutapahtumat jäävät paikalleen, mutta
+ * nimi irrotetaan niistä, jottei tulos ja tapahtumalista mene ristiin.
+ */
 export function removePlayer(id) {
   update((st) => {
     st.players = st.players.filter((p) => p.id !== id);
-    const clean = (lu) => {
-      if (!lu) return;
-      lu.slots = lu.slots.map((v) => (v === id ? null : v));
-      lu.bench = lu.bench.filter((v) => v !== id);
-    };
-    st.lineups.forEach((l) => clean(l.lineup));
+    st.lineups.forEach((l) => cleanLineup(l.lineup, id));
     st.matches.forEach((m) => {
-      clean(m.lineup);
-      if (m.result) m.result.events = m.result.events.filter((e) => e.scorerId !== id && e.assistId !== id);
+      cleanLineup(m.lineup, id);
+      for (const e of m.result?.events || []) {
+        if (e.scorerId === id) e.scorerId = null;
+        if (e.assistId === id) e.assistId = null;
+      }
     });
   });
 }
@@ -646,7 +682,7 @@ export function toggleSquad(lineup, playerId) {
 
 /** Poissaolijat päätellään: käytettävissä olevat pelaajat, joita ei ole valittu ryhmään. */
 export function absentIds(lineup, players = getState().players) {
-  return players.filter((p) => p.active !== false && !inSquad(lineup, p.id)).map((p) => p.id);
+  return players.filter((p) => isSelectable(p) && !inSquad(lineup, p.id)).map((p) => p.id);
 }
 
 /** Pelaajan tila tässä ottelussa: kentällä, penkillä vai poissa. */
