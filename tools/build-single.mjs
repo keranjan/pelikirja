@@ -47,15 +47,27 @@ __req('app');
 `;
 
 const css = r('css/fonts.css') + '\n' + r('css/styles.css');
-const icon = r('icons/icon.svg');
+// Ikoni upotetaan tiedostoon: yksi tiedosto toimii myös ilman icons-kansiota.
+const icon = `data:image/png;base64,${fs.readFileSync(path.join(ROOT, 'icons/icon-192.png')).toString('base64')}`;
+const maskable = `data:image/png;base64,${fs.readFileSync(path.join(ROOT, 'icons/icon-maskable-192.png')).toString('base64')}`;
 const manifest = JSON.parse(r('manifest.webmanifest'));
 manifest.start_url = './';
-manifest.icons = [{ src: `data:image/svg+xml;base64,${Buffer.from(icon).toString('base64')}`, sizes: 'any', type: 'image/svg+xml', purpose: 'any maskable' }];
+manifest.icons = [
+  { src: icon, sizes: '192x192', type: 'image/png', purpose: 'any' },
+  { src: maskable, sizes: '192x192', type: 'image/png', purpose: 'maskable' },
+];
 
 const html = r('index.html')
   .replace(/\s*<link rel="manifest"[^>]*>/, `\n<link rel="manifest" href="data:application/manifest+json;base64,${Buffer.from(JSON.stringify(manifest)).toString('base64')}">`)
-  .replace(/\s*<link rel="icon"[^>]*>/, `\n<link rel="icon" href="data:image/svg+xml;base64,${Buffer.from(icon).toString('base64')}" type="image/svg+xml">`)
-  .replace(/\s*<link rel="apple-touch-icon"[^>]*>/, '')
+  .replace(/\s*<link rel="icon"[^>]*>/g, (() => {
+    let inserted = false;
+    return () => {
+      if (inserted) return '';
+      inserted = true;
+      return `\n<link rel="icon" href="${icon}" type="image/png">`;
+    };
+  })())
+  .replace(/\s*<link rel="apple-touch-icon"[^>]*>/, `\n<link rel="apple-touch-icon" href="${maskable}">`)
   // Kaikki tyylitiedostot yhdeksi upotetuksi lohkoksi.
   .replace(/\s*<link rel="stylesheet"[^>]*>/g, (() => {
     let inserted = false;

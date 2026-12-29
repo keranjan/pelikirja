@@ -1,5 +1,5 @@
 // Offline-tuki: sovelluksen tiedostot välimuistiin, data pysyy localStoragessa.
-const CACHE = 'pelikirja-v3';
+const CACHE = 'pelikirja-v4';
 const ASSETS = [
   './',
   './index.html',
@@ -24,9 +24,13 @@ const ASSETS = [
   './js/views/tracking.js',
   './js/views/stats.js',
   './js/views/settings.js',
-  './icons/icon.svg',
+  './icons/favicon.ico',
+  './icons/favicon-32.png',
+  './icons/apple-touch-icon.png',
   './icons/icon-192.png',
   './icons/icon-512.png',
+  './icons/icon-maskable-192.png',
+  './icons/icon-maskable-512.png',
 ];
 
 self.addEventListener('install', (e) => {
