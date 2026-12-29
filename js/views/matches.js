@@ -2,7 +2,8 @@
 import { icon } from '../icons.js';
 import { h, sheet, toast, fmtShortDate, countdownText, videoInfo } from '../ui.js';
 import {
-  getState, upcomingMatches, pastMatches, addMatch, updateMatch, matchKickoff, matchTeams,
+  getState, upcomingMatches, pastMatches, addMatch, updateMatch, matchKickoff,
+  matchTeams, activeTeam, teamMatches, ownTeamName,
   fmtRating, scoreText, addTournament, tournamentById, sortedTournaments, tournamentGames,
 } from '../store.js';
 import { tournamentDays, record, plural } from '../tournaments.js';
@@ -11,8 +12,6 @@ import { navigate } from '../router.js';
 
 const TYPES = { ottelu: 'Ottelu', turnaus: 'Turnaus', harjoitus: 'Harjoituspeli' };
 let tab = 'tulevat';
-let teamFilter = '';   // '' = kaikki joukkueet
-
 export function matchesView() {
   const body = h('div', { class: 'stack' });
   const state = getState();
@@ -22,26 +21,9 @@ export function matchesView() {
     h('button', { class: tab === 'pelatut' ? 'on' : '', onclick: () => { tab = 'pelatut'; navigate('#/ottelut'); } }, 'Pelatut'));
   body.append(seg);
 
-  let list = tab === 'tulevat' ? upcomingMatches() : pastMatches();
-
-  // Jos otteluita on useammalle omalle joukkueelle, niitä voi suodattaa.
-  const teams = matchTeams();
-  if (teams.length > 1) {
-    if (teamFilter && !teams.includes(teamFilter)) teamFilter = '';
-    const chips = h('div', { class: 'chips scroll-x' },
-      h('button', {
-        class: `chip${teamFilter ? '' : ' on'}`,
-        onclick: () => { teamFilter = ''; navigate('#/ottelut'); },
-      }, 'Kaikki'),
-      ...teams.map((name) => h('button', {
-        class: `chip${teamFilter === name ? ' on' : ''}`,
-        onclick: () => { teamFilter = name; navigate('#/ottelut'); },
-      }, name)));
-    body.append(chips);
-    if (teamFilter) list = list.filter((m) => (m.team || '').trim() === teamFilter);
-  } else {
-    teamFilter = '';
-  }
+  // Joukkuevalinta tulee sovelluksen yläpalkista ja koskee koko näkymää.
+  const teamFilter = activeTeam();
+  let list = teamMatches(tab === 'tulevat' ? upcomingMatches() : pastMatches());
 
   // Turnausottelut niputetaan yhden turnauskortin taakse, jottei lista täyty
   // saman viikonlopun otteluista.
@@ -73,7 +55,7 @@ export function matchesView() {
 
   return {
     title: 'Ottelut',
-    subtitle: state.team.name || '',
+    subtitle: teamFilter || state.team.name || '',
     actions: [{ icon: '＋', aria: 'Lisää tapahtuma', onClick: () => openMatchSheet(null) }],
     body,
   };
@@ -93,7 +75,7 @@ function withTournaments(matches, upcoming, teamFilter = '') {
     // – tai jos otteluita ei ole vielä lisätty lainkaan.
     if (!teamFilter) return true;
     const games = tournamentGames(t.id);
-    return !games.length || games.some((g) => (g.team || '').trim() === teamFilter);
+    return !games.length || games.some((g) => ownTeamName(g) === teamFilter);
   });
   const dateOf = (entry) => (entry.tournament
     ? `${entry.tournament.startDate}T00:00`
@@ -157,7 +139,8 @@ function matchCard(m) {
     h('div', { class: 'row', style: 'gap:6px;margin-top:8px' },
       h('span', { class: 'badge', text: TYPES[m.type] || m.type }),
       h('span', { class: 'badge', text: m.home ? 'Koti' : 'Vieras' }),
-      m.team ? h('span', { class: 'badge team', text: m.team }) : null,
+      // Joukkuemerkki näkyy, kun otteluita on useammalle omalle joukkueelle.
+      matchTeams().length > 1 ? h('span', { class: 'badge team', text: ownTeamName(m) }) : null,
       typeof m.result?.rating === 'number'
         ? h('span', { class: 'badge rating tnum', text: `Arvio ${fmtRating(m.result.rating)}` }) : null,
       cd && !m.result ? h('span', { class: 'badge accent', text: cd }) : null,
@@ -188,8 +171,9 @@ export function openMatchSheet(match) {
     const oppI = h('input', { type: 'text', value: match?.opponent || '', placeholder: 'Vastustajan nimi', autocomplete: 'off' });
     // Oma joukkue: seurassa voi olla useampi joukkue, esim. Ilves Beta ja Ilves Keltainen.
     const known = matchTeams();
+    // Uusi tapahtuma saa oletuksena sen joukkueen, jota ollaan katsomassa.
     const teamI = h('input', {
-      type: 'text', value: match?.team || '', autocomplete: 'off',
+      type: 'text', value: match ? (match.team || '') : activeTeam(), autocomplete: 'off',
       list: known.length ? 'omat-joukkueet' : null,
       placeholder: getState().team.name || 'Oma joukkue',
     });

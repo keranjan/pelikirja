@@ -112,6 +112,20 @@ kokoonpano mahtuu ruudulle ilman vierittämistä myös tabletilla.
 - Turnauskortti erottuu ottelukorteista: pokaali, TURNAUS-tunnus,
   meripihkainen reunapalkki ja taustasävy
 
+**Useampi joukkue**
+- Sama sovellus palvelee esimerkiksi joukkueita Ilves Beta ja Ilves Keltainen:
+  jokaiselle ottelulle merkitään oma joukkue
+- Kun otteluita on useammalle joukkueelle, Ottelupäivä-, Ottelut- ja
+  Tilastot-välilehden yläreunaan ilmestyy joukkuevalinta. Valittu joukkue
+  näkyy otsikossa, ja muiden joukkueiden ottelut jäävät pois listoilta
+- **Kaikki joukkueet** on päätaso, joka näyttää kaiken yhdessä näkymässä;
+  tällöin ottelukorteissa on joukkuemerkki
+- Valinta on laitekohtainen ja säilyy sovelluksen uudelleenavaamiseen
+- Ottelun oma joukkue näkyy myös otteluseurannassa, tuloksen kirjauksessa ja
+  jaettavassa kokoonpanossa – ei asetusten oletusnimeä
+- Uusi tapahtuma saa oletukseksi sen joukkueen, jota ollaan katsomassa
+- Pelaajat, kokoonpanopohjat ja lämmittelyt ovat yhteisiä kaikille joukkueille
+
 **Ottelut ja tapahtumat**
 - Ottelut, turnaukset ja harjoituspelit: päivä, aika, vastustaja, paikka, koti/vieras, muistiinpanot
 - Tulevat tapahtumat aikajärjestyksessä, mukana lähtölaskenta ja kokoonpanon täyttöaste

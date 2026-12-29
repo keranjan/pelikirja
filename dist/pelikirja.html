@@ -510,6 +510,12 @@ a.btn { text-decoration: none; }
   margin: 0 -16px; padding: 2px 16px;
 }
 .chips.scroll-x::-webkit-scrollbar { display: none; }
+/* Joukkuevalinta pysyy näkyvissä, vaikka listaa vierittää. */
+.chips.scroll-x.teambar {
+  position: sticky; top: 0; z-index: 3;
+  margin: -16px -16px 4px; padding: 10px 16px;
+  background: var(--paper); border-bottom: 1px solid var(--line);
+}
 .chips.scroll-x .chip { flex: none; min-height: 34px; padding: 6px 12px; font-size: 12.5px; }
 .chip {
   min-height: 40px; padding: 8px 14px; border-radius: 999px;
@@ -2326,10 +2332,45 @@ function scoreText(match, result = match?.result) {
   return match?.home === false ? `${result.ga}–${result.gf}` : `${result.gf}–${result.ga}`;
 }
 
+/**
+ * Ottelun oma joukkue. Jos ottelulle ei ole merkitty joukkuetta, käytetään
+ * asetusten joukkuenimeä – näin vanhat ottelut pysyvät oman joukkueen alla.
+ */
+function ownTeamName(match) {
+  return (match?.team || '').trim() || (state.team.name || '').trim() || 'Oma joukkue';
+}
+
 /** Otteluissa esiintyvät omat joukkueet aakkosjärjestyksessä. */
 function matchTeams(matches = getState().matches) {
-  return [...new Set(matches.map((m) => (m.team || '').trim()).filter(Boolean))]
-    .sort((a, b) => a.localeCompare(b, 'fi'));
+  return [...new Set(matches.map(ownTeamName))].sort((a, b) => a.localeCompare(b, 'fi'));
+}
+
+/* ---------- Joukkueen valinta (laitekohtainen) ---------- */
+
+// Valinta on näkymäasetus, joten se jää laitteelle eikä kulje pilven kautta.
+const TEAM_KEY = 'pelikirja.joukkue';
+let chosenTeam = '';
+try { chosenTeam = localStorage.getItem(TEAM_KEY) || ''; } catch { chosenTeam = ''; }
+
+/** Valittu joukkue, tai '' kun näkyvissä ovat kaikki joukkueet. */
+function activeTeam() {
+  if (!chosenTeam) return '';
+  return matchTeams().includes(chosenTeam) ? chosenTeam : '';
+}
+
+/** Vaihtaa näkyvän joukkueen. Tyhjä nimi tarkoittaa kaikkia joukkueita. */
+function setActiveTeam(name) {
+  chosenTeam = (name || '').trim();
+  try {
+    if (chosenTeam) localStorage.setItem(TEAM_KEY, chosenTeam);
+    else localStorage.removeItem(TEAM_KEY);
+  } catch { /* yksityinen selaustila: valinta jää vain tähän istuntoon */ }
+  listeners.forEach((fn) => fn(state));
+}
+
+/** Rajaa ottelut valittuun joukkueeseen. */
+function teamMatches(matches, team = activeTeam()) {
+  return team ? matches.filter((m) => ownTeamName(m) === team) : matches;
 }
 
 function updateMatch(id, data, opts) {
@@ -2595,7 +2636,7 @@ function importJSON(text) {
   replaceState(data);
 }
 
-return { uid, STAFF_ROLES, emptyLineup, getState, subscribe, subscribeAll, save, update, replaceState, resetAll, applyTheme, playerById, playerName, sortedPlayers, addPlayer, updatePlayer, isSelectable, rosterPlayers, archivePlayer, restorePlayer, removePlayer, staffById, staffName, sortedStaff, addStaff, updateStaff, removeStaff, toggleLineupStaff, lineupById, addLineup, removeLineup, tournamentById, sortedTournaments, tournamentGames, addTournament, updateTournament, removeTournament, addGroup, updateGroup, removeGroup, addGroupResult, removeGroupResult, drillById, sortedDrills, addDrill, updateDrill, removeDrill, matchById, addMatch, RATING_MIN, RATING_MAX, RATING_STEP, RATINGS, ratingLabel, fmtRating, clampRating, averageRating, scoreText, matchTeams, updateMatch, removeMatch, ensureTiming, startTiming, startNextPeriod, pauseTiming, endTiming, resetTiming, substitute, recordGoal, recordCard, updateTimingEvent, removeTimingEvents, removeResultEvent, moveTimingEvents, playersOnField, matchKickoff, isPlayed, sortedMatches, upcomingMatches, pastMatches, setFormation, assignToSlot, clearSlots, inSquad, toggleSquad, absentIds, lineupRole, cloneLineup, addStroke, undoStroke, clearDrawings, movePlayer, resetPositions, hasTactics, exportJSON, importJSON };
+return { uid, STAFF_ROLES, emptyLineup, getState, subscribe, subscribeAll, save, update, replaceState, resetAll, applyTheme, playerById, playerName, sortedPlayers, addPlayer, updatePlayer, isSelectable, rosterPlayers, archivePlayer, restorePlayer, removePlayer, staffById, staffName, sortedStaff, addStaff, updateStaff, removeStaff, toggleLineupStaff, lineupById, addLineup, removeLineup, tournamentById, sortedTournaments, tournamentGames, addTournament, updateTournament, removeTournament, addGroup, updateGroup, removeGroup, addGroupResult, removeGroupResult, drillById, sortedDrills, addDrill, updateDrill, removeDrill, matchById, addMatch, RATING_MIN, RATING_MAX, RATING_STEP, RATINGS, ratingLabel, fmtRating, clampRating, averageRating, scoreText, ownTeamName, matchTeams, activeTeam, setActiveTeam, teamMatches, updateMatch, removeMatch, ensureTiming, startTiming, startNextPeriod, pauseTiming, endTiming, resetTiming, substitute, recordGoal, recordCard, updateTimingEvent, removeTimingEvents, removeResultEvent, moveTimingEvents, playersOnField, matchKickoff, isPlayed, sortedMatches, upcomingMatches, pastMatches, setFormation, assignToSlot, clearSlots, inSquad, toggleSquad, absentIds, lineupRole, cloneLineup, addStroke, undoStroke, clearDrawings, movePlayer, resetPositions, hasTactics, exportJSON, importJSON };
 };
 
 __mods['merge'] = () => {
@@ -4717,9 +4758,9 @@ __mods['tournaments'] = () => {
 const { icon } = __req('icons');
 const { h, add, sheet, toast, confirmSheet, fmtDate, fmtShortDate } = __req('ui');
 const {
-  getState, tournamentById, tournamentGames, updateTournament, removeTournament,
+  tournamentById, tournamentGames, updateTournament, removeTournament,
   addGroup, updateGroup, removeGroup, addGroupResult, removeGroupResult,
-  addMatch, matchTeams, scoreText,
+  addMatch, matchTeams, scoreText, activeTeam, ownTeamName,
 } = __req('store');
 const {
   STAGES, PLAYOFF_LABELS, tournamentDays, gamesByDay, stageName, allTeams, record, plural,
@@ -4835,7 +4876,7 @@ function gameCard(t, g) {
  * otteluista sekä lohkoon kirjatuista muiden joukkueiden tuloksista.
  */
 function groupTable(t, g, games) {
-  const ownName = ownTeamName(t, games);
+  const ownName = tournamentTeamName(t, games);
   const rows = standings(g, games.filter((m) => m.groupId === g.id), ownName);
 
   const table = h('table', { class: 'stats standings' },
@@ -4870,9 +4911,9 @@ function groupTable(t, g, games) {
 }
 
 /** Oman joukkueen nimi taulukkoon: turnausottelun joukkue tai joukkueen nimi. */
-function ownTeamName(t, games) {
+function tournamentTeamName(t, games) {
   const named = games.find((m) => (m.team || '').trim());
-  return (named?.team || getState().team.name || 'Oma joukkue').trim();
+  return named ? ownTeamName(named) : ownTeamName(null);
 }
 
 /** Muiden joukkueiden ottelutulos lohkoon, jotta taulukko pysyy ajan tasalla. */
@@ -5028,9 +5069,9 @@ function openGameSheet(t, game, stage = 'lohko') {
     const venueI = h('input', { type: 'text', value: game?.venue || t.venue || '', placeholder: 'Kenttä' });
     const known = matchTeams();
     const ownI = h('input', {
-      type: 'text', value: game?.team || '', autocomplete: 'off',
+      type: 'text', value: game ? (game.team || '') : activeTeam(), autocomplete: 'off',
       list: known.length ? 'omat-joukkueet-turnaus' : null,
-      placeholder: getState().team.name || 'Oma joukkue',
+      placeholder: ownTeamName(null),
     });
     const ownList = known.length
       ? h('datalist', { id: 'omat-joukkueet-turnaus' }, ...known.map((n) => h('option', { value: n })))
@@ -5106,7 +5147,7 @@ __mods['tracking'] = () => {
 // Otteluseuranta: ottelukello, maalit, kortit, vaihdot ja peliaika.
 const { h, add, sheet, toast, confirmSheet, pressable, videoInfo } = __req('ui');
 const {
-  matchById, update, playerById, getState,
+  matchById, update, playerById, getState, ownTeamName,
   startTiming, pauseTiming, endTiming, resetTiming, substitute, startNextPeriod,
   removeTimingEvents, moveTimingEvents, updateTimingEvent, ensureTiming, recordGoal, recordCard,
   removeResultEvent,
@@ -5151,7 +5192,9 @@ function trackingTab(match) {
   const forgotten = timing.status === 'running' && at() > totalSeconds(timing) + 30 * 60;
 
   const score = goalsFrom(match);
-  const teamName = getState().team.name || 'Me';
+  // Ottelun oma joukkue, ei seuran oletusnimi: sama ottelupäivä voi olla
+  // kahdella eri joukkueella.
+  const teamName = ownTeamName(match);
 
   wrap.append(h('div', { class: 'card center stack', style: 'gap:10px' },
     h('div', { class: 'row', style: 'justify-content:center;gap:14px' },
@@ -5394,10 +5437,8 @@ function openEditSub(match, sub, commit) {
 
 /* ---------- Tapahtumalista ---------- */
 
-const teamLabel = (match, team) => {
-  const own = getState().team.name || 'Oma joukkue';
-  return team === 'them' ? (match.opponent || 'Vastustaja') : own;
-};
+const teamLabel = (match, team) =>
+  (team === 'them' ? (match.opponent || 'Vastustaja') : ownTeamName(match));
 
 /** Yhteinen tapahtumalista seurantaan ja tuloksiin. */
 function eventList(match, commit, { editable = false } = {}) {
@@ -5501,7 +5542,7 @@ function playerPicker(match, { onPick, allowNone, noneLabel }) {
 
 function openGoalSheet(match, commit) {
   sheet('Maali', (body, close) => {
-    const own = getState().team.name || 'Oma joukkue';
+    const own = ownTeamName(match);
     add(body,
       h('p', { class: 'tiny muted', text: 'Kummalle joukkueelle maali kirjataan?' }),
       pressable(h('button', { class: 'btn primary', style: 'margin-bottom:10px' }, `${own} teki maalin`), () => {
@@ -5554,7 +5595,7 @@ function openAssistSheet(match, commit, scorerId) {
 
 function openCardSheet(match, commit) {
   sheet('Kortti', (body, close) => {
-    const own = getState().team.name || 'Oma joukkue';
+    const own = ownTeamName(match);
     const pick = (card) => {
       close();
       sheet(CARDS[card], (b2, close2) => {
@@ -5979,7 +6020,8 @@ __mods['matches'] = () => {
 const { icon } = __req('icons');
 const { h, sheet, toast, fmtShortDate, countdownText, videoInfo } = __req('ui');
 const {
-  getState, upcomingMatches, pastMatches, addMatch, updateMatch, matchKickoff, matchTeams,
+  getState, upcomingMatches, pastMatches, addMatch, updateMatch, matchKickoff,
+  matchTeams, activeTeam, teamMatches, ownTeamName,
   fmtRating, scoreText, addTournament, tournamentById, sortedTournaments, tournamentGames,
 } = __req('store');
 const { tournamentDays, record, plural } = __req('tournaments');
@@ -5987,8 +6029,6 @@ const { getFormation } = __req('formations');
 const { navigate } = __req('router');
 const TYPES = { ottelu: 'Ottelu', turnaus: 'Turnaus', harjoitus: 'Harjoituspeli' };
 let tab = 'tulevat';
-let teamFilter = '';   // '' = kaikki joukkueet
-
 function matchesView() {
   const body = h('div', { class: 'stack' });
   const state = getState();
@@ -5998,26 +6038,9 @@ function matchesView() {
     h('button', { class: tab === 'pelatut' ? 'on' : '', onclick: () => { tab = 'pelatut'; navigate('#/ottelut'); } }, 'Pelatut'));
   body.append(seg);
 
-  let list = tab === 'tulevat' ? upcomingMatches() : pastMatches();
-
-  // Jos otteluita on useammalle omalle joukkueelle, niitä voi suodattaa.
-  const teams = matchTeams();
-  if (teams.length > 1) {
-    if (teamFilter && !teams.includes(teamFilter)) teamFilter = '';
-    const chips = h('div', { class: 'chips scroll-x' },
-      h('button', {
-        class: `chip${teamFilter ? '' : ' on'}`,
-        onclick: () => { teamFilter = ''; navigate('#/ottelut'); },
-      }, 'Kaikki'),
-      ...teams.map((name) => h('button', {
-        class: `chip${teamFilter === name ? ' on' : ''}`,
-        onclick: () => { teamFilter = name; navigate('#/ottelut'); },
-      }, name)));
-    body.append(chips);
-    if (teamFilter) list = list.filter((m) => (m.team || '').trim() === teamFilter);
-  } else {
-    teamFilter = '';
-  }
+  // Joukkuevalinta tulee sovelluksen yläpalkista ja koskee koko näkymää.
+  const teamFilter = activeTeam();
+  let list = teamMatches(tab === 'tulevat' ? upcomingMatches() : pastMatches());
 
   // Turnausottelut niputetaan yhden turnauskortin taakse, jottei lista täyty
   // saman viikonlopun otteluista.
@@ -6049,7 +6072,7 @@ function matchesView() {
 
   return {
     title: 'Ottelut',
-    subtitle: state.team.name || '',
+    subtitle: teamFilter || state.team.name || '',
     actions: [{ icon: '＋', aria: 'Lisää tapahtuma', onClick: () => openMatchSheet(null) }],
     body,
   };
@@ -6069,7 +6092,7 @@ function withTournaments(matches, upcoming, teamFilter = '') {
     // – tai jos otteluita ei ole vielä lisätty lainkaan.
     if (!teamFilter) return true;
     const games = tournamentGames(t.id);
-    return !games.length || games.some((g) => (g.team || '').trim() === teamFilter);
+    return !games.length || games.some((g) => ownTeamName(g) === teamFilter);
   });
   const dateOf = (entry) => (entry.tournament
     ? `${entry.tournament.startDate}T00:00`
@@ -6133,7 +6156,8 @@ function matchCard(m) {
     h('div', { class: 'row', style: 'gap:6px;margin-top:8px' },
       h('span', { class: 'badge', text: TYPES[m.type] || m.type }),
       h('span', { class: 'badge', text: m.home ? 'Koti' : 'Vieras' }),
-      m.team ? h('span', { class: 'badge team', text: m.team }) : null,
+      // Joukkuemerkki näkyy, kun otteluita on useammalle omalle joukkueelle.
+      matchTeams().length > 1 ? h('span', { class: 'badge team', text: ownTeamName(m) }) : null,
       typeof m.result?.rating === 'number'
         ? h('span', { class: 'badge rating tnum', text: `Arvio ${fmtRating(m.result.rating)}` }) : null,
       cd && !m.result ? h('span', { class: 'badge accent', text: cd }) : null,
@@ -6164,8 +6188,9 @@ function openMatchSheet(match) {
     const oppI = h('input', { type: 'text', value: match?.opponent || '', placeholder: 'Vastustajan nimi', autocomplete: 'off' });
     // Oma joukkue: seurassa voi olla useampi joukkue, esim. Ilves Beta ja Ilves Keltainen.
     const known = matchTeams();
+    // Uusi tapahtuma saa oletuksena sen joukkueen, jota ollaan katsomassa.
     const teamI = h('input', {
-      type: 'text', value: match?.team || '', autocomplete: 'off',
+      type: 'text', value: match ? (match.team || '') : activeTeam(), autocomplete: 'off',
       list: known.length ? 'omat-joukkueet' : null,
       placeholder: getState().team.name || 'Oma joukkue',
     });
@@ -6292,6 +6317,7 @@ __mods['home'] = () => {
 const { h, fmtDate, daysUntil, videoInfo, timeAgo } = __req('ui');
 const {
   getState, upcomingMatches, pastMatches, isPlayed, playerName, fmtRating, scoreText,
+  activeTeam, teamMatches, matchTeams, ownTeamName,
 } = __req('store');
 const { getFormation } = __req('formations');
 const { matchEvents } = __req('timing');
@@ -6302,8 +6328,11 @@ const { openMatchSheet } = __req('matches');
 function homeView() {
   const st = getState();
   const body = h('div', { class: 'stack home' });
-  const next = upcomingMatches()[0];
-  const played = pastMatches().filter(isPlayed);
+  // Yläpalkin joukkuevalinta rajaa myös ottelupäivän näkymän.
+  const team = activeTeam();
+  const upcoming = teamMatches(upcomingMatches());
+  const next = upcoming[0];
+  const played = teamMatches(pastMatches().filter(isPlayed));
 
   body.append(next ? nextMatchHero(next) : noMatchCard(st));
 
@@ -6312,7 +6341,7 @@ function homeView() {
     body.append(lastResultCard(played[0]));
   }
 
-  const later = upcomingMatches().slice(1, 4);
+  const later = upcoming.slice(1, 4);
   if (later.length) {
     body.append(h('div', { class: 'section-title', text: 'Tulossa myöhemmin' }));
     for (const m of later) {
@@ -6322,7 +6351,9 @@ function homeView() {
           h('div', { class: 'bold ellip', text: `${m.home ? '' : '@ '}${m.opponent || 'Vastustaja avoin'}` }),
           h('div', { class: 'tiny muted ellip', text: `klo ${m.time}${m.venue ? ' · ' + m.venue : ''}` }),
           // Kumman joukkueen ottelu, kun seurassa on useampi joukkue.
-          m.team ? h('div', { style: 'margin-top:6px' }, h('span', { class: 'badge team', text: m.team })) : null),
+          matchTeams().length > 1
+            ? h('div', { style: 'margin-top:6px' }, h('span', { class: 'badge team', text: ownTeamName(m) }))
+            : null),
         h('span', { class: 'muted', text: '›' })));
     }
   }
@@ -6331,7 +6362,7 @@ function homeView() {
   if (isConnected()) body.append(syncLine());
 
   return {
-    title: st.team.name || 'Pelikirja',
+    title: team || st.team.name || 'Pelikirja',
     subtitle: `Kausi ${st.team.season || ''}`.trim(),
     actions: [{ icon: icon('settings', 21), aria: 'Asetukset', onClick: () => navigate('#/asetukset') }],
     body,
@@ -6501,7 +6532,7 @@ __mods['match'] = () => {
 const { icon } = __req('icons');
 const { h, add, sheet, toast, confirmSheet, fmtDate, videoInfo } = __req('ui');
 const {
-  getState, matchById, updateMatch, removeMatch, update,
+  getState, matchById, updateMatch, removeMatch, update, ownTeamName,
   playerById, cloneLineup, addLineup, lineupById,
   staffById, STAFF_ROLES, absentIds, tournamentById,
   RATINGS, RATING_MIN, RATING_MAX, RATING_STEP, ratingLabel, fmtRating, clampRating,
@@ -6679,7 +6710,7 @@ function lineupText(m) {
     return `${p.number != null ? p.number + ' ' : ''}${p.name}`;
   };
   const lines = [
-    `${m.team || st.team.name || 'Oma joukkue'} ${m.home ? 'vs' : '@'} ${m.opponent || 'vastustaja'}`,
+    `${ownTeamName(m)} ${m.home ? 'vs' : '@'} ${m.opponent || 'vastustaja'}`,
     `${fmtDate(m.date)} klo ${m.time}${m.venue ? ' · ' + m.venue : ''}`,
     `Kokoonpano ${f.name}`,
     '',
@@ -6799,8 +6830,8 @@ function resultTab(m) {
       h('button', { class: 'iconbtn', onclick: () => setScore(key, 1) }, '＋')));
 
   wrap.append(h('div', { class: 'row', style: 'gap:10px;align-items:stretch' },
-    counter(m.home ? (getState().team.name || 'Me') : (m.opponent || 'Vastustaja'), m.home ? 'gf' : 'ga'),
-    counter(m.home ? (m.opponent || 'Vastustaja') : (getState().team.name || 'Me'), m.home ? 'ga' : 'gf')));
+    counter(m.home ? ownTeamName(m) : (m.opponent || 'Vastustaja'), m.home ? 'gf' : 'ga'),
+    counter(m.home ? (m.opponent || 'Vastustaja') : ownTeamName(m), m.home ? 'ga' : 'gf')));
 
   const outcome = r.gf > r.ga ? ['win', 'Voitto'] : r.gf === r.ga ? ['draw', 'Tasapeli'] : ['loss', 'Tappio'];
   wrap.append(h('div', { class: 'center' }, h('span', { class: `badge ${outcome[0]}`, text: outcome[1] })));
@@ -7073,14 +7104,19 @@ __mods['stats'] = () => {
 // Kauden tilastot: joukkue ja pelaajat.
 const { h } = __req('ui');
 const { icon } = __req('icons');
-const { getState, sortedPlayers, isPlayed, averageRating, fmtRating } = __req('store');
+const {
+  getState, sortedPlayers, isPlayed, averageRating, fmtRating, activeTeam, teamMatches,
+} = __req('store');
 const { seasonPlayingTime } = __req('tracking');
 const { matchEvents } = __req('timing');
 function statsView() {
   const st = getState();
-  const played = st.matches.filter(isPlayed);
+  // Yläpalkin joukkuevalinta rajaa tilastot yhteen joukkueeseen.
+  const team = activeTeam();
+  const matches = teamMatches(st.matches);
+  const played = matches.filter(isPlayed);
   // Peliaikaa voi kertyä jo ennen kuin tulos on kirjattu.
-  const tracked = st.matches.filter((m) => m.timing?.events?.some((e) => e.type === 'in'));
+  const tracked = matches.filter((m) => m.timing?.events?.some((e) => e.type === 'in'));
   const body = h('div', { class: 'stack' });
 
   if (!played.length && !tracked.length) {
@@ -7169,7 +7205,8 @@ function statsView() {
       : 'Al. = avauskokoonpanossa · Vh. = vaihtopenkillä · M = maalit · S = syötöt' }));
   }
 
-  return { title: 'Tilastot', subtitle: `Kausi ${st.team.season || ''}`.trim(), body };
+  const season = `Kausi ${st.team.season || ''}`.trim();
+  return { title: 'Tilastot', subtitle: team ? `${team} · ${season}` : season, body };
 }
 
 return { statsView };
@@ -7435,7 +7472,7 @@ __mods['app'] = () => {
 // Sovelluksen käynnistys ja reititys.
 const { h, clear } = __req('ui');
 const { icon } = __req('icons');
-const { getState, subscribe, applyTheme } = __req('store');
+const { getState, subscribe, applyTheme, matchTeams, activeTeam, setActiveTeam } = __req('store');
 const { setRenderer } = __req('router');
 const { homeView } = __req('home');
 const { matchesView } = __req('matches');
@@ -7492,6 +7529,25 @@ function renderTabs() {
   }
 }
 
+// Joukkueen valinta näkyy niillä välilehdillä, joiden sisältö on
+// joukkuekohtaista. Yhden joukkueen käyttäjä ei näe valitsinta lainkaan.
+const TEAM_TABS = ['#/ottelupaiva', '#/ottelut', '#/tilastot'];
+
+function teamPicker() {
+  if (!TEAM_TABS.includes(currentTab)) return null;
+  const teams = matchTeams();
+  if (teams.length < 2) return null;
+  const current = activeTeam();
+  const chip = (name, label) => h('button', {
+    class: `chip${current === name ? ' on' : ''}`,
+    'aria-pressed': current === name ? 'true' : 'false',
+    onclick: () => setActiveTeam(name),
+  }, label);
+  return h('div', { class: 'teambar chips scroll-x' },
+    chip('', 'Kaikki joukkueet'),
+    ...teams.map((name) => chip(name, name)));
+}
+
 function render() {
   applyTheme();
   const { spec, params } = resolve();
@@ -7527,6 +7583,8 @@ function render() {
   const keepScroll = location.hash === renderedHash;
   const scrollTop = view.scrollTop;
   clear(view);
+  const picker = teamPicker();
+  if (picker) view.append(picker);
   view.append(page.body);
   view.scrollTop = keepScroll ? scrollTop : 0;
   renderedHash = location.hash;

@@ -463,10 +463,45 @@ export function scoreText(match, result = match?.result) {
   return match?.home === false ? `${result.ga}–${result.gf}` : `${result.gf}–${result.ga}`;
 }
 
+/**
+ * Ottelun oma joukkue. Jos ottelulle ei ole merkitty joukkuetta, käytetään
+ * asetusten joukkuenimeä – näin vanhat ottelut pysyvät oman joukkueen alla.
+ */
+export function ownTeamName(match) {
+  return (match?.team || '').trim() || (state.team.name || '').trim() || 'Oma joukkue';
+}
+
 /** Otteluissa esiintyvät omat joukkueet aakkosjärjestyksessä. */
 export function matchTeams(matches = getState().matches) {
-  return [...new Set(matches.map((m) => (m.team || '').trim()).filter(Boolean))]
-    .sort((a, b) => a.localeCompare(b, 'fi'));
+  return [...new Set(matches.map(ownTeamName))].sort((a, b) => a.localeCompare(b, 'fi'));
+}
+
+/* ---------- Joukkueen valinta (laitekohtainen) ---------- */
+
+// Valinta on näkymäasetus, joten se jää laitteelle eikä kulje pilven kautta.
+const TEAM_KEY = 'pelikirja.joukkue';
+let chosenTeam = '';
+try { chosenTeam = localStorage.getItem(TEAM_KEY) || ''; } catch { chosenTeam = ''; }
+
+/** Valittu joukkue, tai '' kun näkyvissä ovat kaikki joukkueet. */
+export function activeTeam() {
+  if (!chosenTeam) return '';
+  return matchTeams().includes(chosenTeam) ? chosenTeam : '';
+}
+
+/** Vaihtaa näkyvän joukkueen. Tyhjä nimi tarkoittaa kaikkia joukkueita. */
+export function setActiveTeam(name) {
+  chosenTeam = (name || '').trim();
+  try {
+    if (chosenTeam) localStorage.setItem(TEAM_KEY, chosenTeam);
+    else localStorage.removeItem(TEAM_KEY);
+  } catch { /* yksityinen selaustila: valinta jää vain tähän istuntoon */ }
+  listeners.forEach((fn) => fn(state));
+}
+
+/** Rajaa ottelut valittuun joukkueeseen. */
+export function teamMatches(matches, team = activeTeam()) {
+  return team ? matches.filter((m) => ownTeamName(m) === team) : matches;
 }
 
 export function updateMatch(id, data, opts) {

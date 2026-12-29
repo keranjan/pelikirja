@@ -2,9 +2,9 @@
 import { icon } from '../icons.js';
 import { h, add, sheet, toast, confirmSheet, fmtDate, fmtShortDate } from '../ui.js';
 import {
-  getState, tournamentById, tournamentGames, updateTournament, removeTournament,
+  tournamentById, tournamentGames, updateTournament, removeTournament,
   addGroup, updateGroup, removeGroup, addGroupResult, removeGroupResult,
-  addMatch, matchTeams, scoreText,
+  addMatch, matchTeams, scoreText, activeTeam, ownTeamName,
 } from '../store.js';
 import {
   STAGES, PLAYOFF_LABELS, tournamentDays, gamesByDay, stageName, allTeams, record, plural,
@@ -121,7 +121,7 @@ function gameCard(t, g) {
  * otteluista sekä lohkoon kirjatuista muiden joukkueiden tuloksista.
  */
 function groupTable(t, g, games) {
-  const ownName = ownTeamName(t, games);
+  const ownName = tournamentTeamName(t, games);
   const rows = standings(g, games.filter((m) => m.groupId === g.id), ownName);
 
   const table = h('table', { class: 'stats standings' },
@@ -156,9 +156,9 @@ function groupTable(t, g, games) {
 }
 
 /** Oman joukkueen nimi taulukkoon: turnausottelun joukkue tai joukkueen nimi. */
-function ownTeamName(t, games) {
+function tournamentTeamName(t, games) {
   const named = games.find((m) => (m.team || '').trim());
-  return (named?.team || getState().team.name || 'Oma joukkue').trim();
+  return named ? ownTeamName(named) : ownTeamName(null);
 }
 
 /** Muiden joukkueiden ottelutulos lohkoon, jotta taulukko pysyy ajan tasalla. */
@@ -314,9 +314,9 @@ export function openGameSheet(t, game, stage = 'lohko') {
     const venueI = h('input', { type: 'text', value: game?.venue || t.venue || '', placeholder: 'Kenttä' });
     const known = matchTeams();
     const ownI = h('input', {
-      type: 'text', value: game?.team || '', autocomplete: 'off',
+      type: 'text', value: game ? (game.team || '') : activeTeam(), autocomplete: 'off',
       list: known.length ? 'omat-joukkueet-turnaus' : null,
-      placeholder: getState().team.name || 'Oma joukkue',
+      placeholder: ownTeamName(null),
     });
     const ownList = known.length
       ? h('datalist', { id: 'omat-joukkueet-turnaus' }, ...known.map((n) => h('option', { value: n })))

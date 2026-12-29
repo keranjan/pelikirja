@@ -2,7 +2,7 @@
 import { icon } from '../icons.js';
 import { h, add, sheet, toast, confirmSheet, fmtDate, videoInfo } from '../ui.js';
 import {
-  getState, matchById, updateMatch, removeMatch, update,
+  getState, matchById, updateMatch, removeMatch, update, ownTeamName,
   playerById, cloneLineup, addLineup, lineupById,
   staffById, STAFF_ROLES, absentIds, tournamentById,
   RATINGS, RATING_MIN, RATING_MAX, RATING_STEP, ratingLabel, fmtRating, clampRating,
@@ -181,7 +181,7 @@ function lineupText(m) {
     return `${p.number != null ? p.number + ' ' : ''}${p.name}`;
   };
   const lines = [
-    `${m.team || st.team.name || 'Oma joukkue'} ${m.home ? 'vs' : '@'} ${m.opponent || 'vastustaja'}`,
+    `${ownTeamName(m)} ${m.home ? 'vs' : '@'} ${m.opponent || 'vastustaja'}`,
     `${fmtDate(m.date)} klo ${m.time}${m.venue ? ' · ' + m.venue : ''}`,
     `Kokoonpano ${f.name}`,
     '',
@@ -301,8 +301,8 @@ function resultTab(m) {
       h('button', { class: 'iconbtn', onclick: () => setScore(key, 1) }, '＋')));
 
   wrap.append(h('div', { class: 'row', style: 'gap:10px;align-items:stretch' },
-    counter(m.home ? (getState().team.name || 'Me') : (m.opponent || 'Vastustaja'), m.home ? 'gf' : 'ga'),
-    counter(m.home ? (m.opponent || 'Vastustaja') : (getState().team.name || 'Me'), m.home ? 'ga' : 'gf')));
+    counter(m.home ? ownTeamName(m) : (m.opponent || 'Vastustaja'), m.home ? 'gf' : 'ga'),
+    counter(m.home ? (m.opponent || 'Vastustaja') : ownTeamName(m), m.home ? 'ga' : 'gf')));
 
   const outcome = r.gf > r.ga ? ['win', 'Voitto'] : r.gf === r.ga ? ['draw', 'Tasapeli'] : ['loss', 'Tappio'];
   wrap.append(h('div', { class: 'center' }, h('span', { class: `badge ${outcome[0]}`, text: outcome[1] })));

@@ -2,6 +2,7 @@
 import { h, fmtDate, daysUntil, videoInfo, timeAgo } from '../ui.js';
 import {
   getState, upcomingMatches, pastMatches, isPlayed, playerName, fmtRating, scoreText,
+  activeTeam, teamMatches, matchTeams, ownTeamName,
 } from '../store.js';
 import { getFormation } from '../formations.js';
 import { matchEvents } from '../timing.js';
@@ -13,8 +14,11 @@ import { openMatchSheet } from './matches.js';
 export function homeView() {
   const st = getState();
   const body = h('div', { class: 'stack home' });
-  const next = upcomingMatches()[0];
-  const played = pastMatches().filter(isPlayed);
+  // Yläpalkin joukkuevalinta rajaa myös ottelupäivän näkymän.
+  const team = activeTeam();
+  const upcoming = teamMatches(upcomingMatches());
+  const next = upcoming[0];
+  const played = teamMatches(pastMatches().filter(isPlayed));
 
   body.append(next ? nextMatchHero(next) : noMatchCard(st));
 
@@ -23,7 +27,7 @@ export function homeView() {
     body.append(lastResultCard(played[0]));
   }
 
-  const later = upcomingMatches().slice(1, 4);
+  const later = upcoming.slice(1, 4);
   if (later.length) {
     body.append(h('div', { class: 'section-title', text: 'Tulossa myöhemmin' }));
     for (const m of later) {
@@ -33,7 +37,9 @@ export function homeView() {
           h('div', { class: 'bold ellip', text: `${m.home ? '' : '@ '}${m.opponent || 'Vastustaja avoin'}` }),
           h('div', { class: 'tiny muted ellip', text: `klo ${m.time}${m.venue ? ' · ' + m.venue : ''}` }),
           // Kumman joukkueen ottelu, kun seurassa on useampi joukkue.
-          m.team ? h('div', { style: 'margin-top:6px' }, h('span', { class: 'badge team', text: m.team })) : null),
+          matchTeams().length > 1
+            ? h('div', { style: 'margin-top:6px' }, h('span', { class: 'badge team', text: ownTeamName(m) }))
+            : null),
         h('span', { class: 'muted', text: '›' })));
     }
   }
@@ -42,7 +48,7 @@ export function homeView() {
   if (isConnected()) body.append(syncLine());
 
   return {
-    title: st.team.name || 'Pelikirja',
+    title: team || st.team.name || 'Pelikirja',
     subtitle: `Kausi ${st.team.season || ''}`.trim(),
     actions: [{ icon: icon('settings', 21), aria: 'Asetukset', onClick: () => navigate('#/asetukset') }],
     body,

@@ -1,7 +1,7 @@
 // Otteluseuranta: ottelukello, maalit, kortit, vaihdot ja peliaika.
 import { h, add, sheet, toast, confirmSheet, pressable, videoInfo } from '../ui.js';
 import {
-  matchById, update, playerById, getState,
+  matchById, update, playerById, getState, ownTeamName,
   startTiming, pauseTiming, endTiming, resetTiming, substitute, startNextPeriod,
   removeTimingEvents, moveTimingEvents, updateTimingEvent, ensureTiming, recordGoal, recordCard,
   removeResultEvent,
@@ -47,7 +47,9 @@ export function trackingTab(match) {
   const forgotten = timing.status === 'running' && at() > totalSeconds(timing) + 30 * 60;
 
   const score = goalsFrom(match);
-  const teamName = getState().team.name || 'Me';
+  // Ottelun oma joukkue, ei seuran oletusnimi: sama ottelupäivä voi olla
+  // kahdella eri joukkueella.
+  const teamName = ownTeamName(match);
 
   wrap.append(h('div', { class: 'card center stack', style: 'gap:10px' },
     h('div', { class: 'row', style: 'justify-content:center;gap:14px' },
@@ -290,10 +292,8 @@ function openEditSub(match, sub, commit) {
 
 /* ---------- Tapahtumalista ---------- */
 
-const teamLabel = (match, team) => {
-  const own = getState().team.name || 'Oma joukkue';
-  return team === 'them' ? (match.opponent || 'Vastustaja') : own;
-};
+const teamLabel = (match, team) =>
+  (team === 'them' ? (match.opponent || 'Vastustaja') : ownTeamName(match));
 
 /** Yhteinen tapahtumalista seurantaan ja tuloksiin. */
 export function eventList(match, commit, { editable = false } = {}) {
@@ -397,7 +397,7 @@ function playerPicker(match, { onPick, allowNone, noneLabel }) {
 
 function openGoalSheet(match, commit) {
   sheet('Maali', (body, close) => {
-    const own = getState().team.name || 'Oma joukkue';
+    const own = ownTeamName(match);
     add(body,
       h('p', { class: 'tiny muted', text: 'Kummalle joukkueelle maali kirjataan?' }),
       pressable(h('button', { class: 'btn primary', style: 'margin-bottom:10px' }, `${own} teki maalin`), () => {
@@ -450,7 +450,7 @@ function openAssistSheet(match, commit, scorerId) {
 
 function openCardSheet(match, commit) {
   sheet('Kortti', (body, close) => {
-    const own = getState().team.name || 'Oma joukkue';
+    const own = ownTeamName(match);
     const pick = (card) => {
       close();
       sheet(CARDS[card], (b2, close2) => {

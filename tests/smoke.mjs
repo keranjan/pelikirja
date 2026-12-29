@@ -1911,6 +1911,127 @@ for (const [label, size] of [['tabletti pysty', { width: 800, height: 1280 }],
   await ctx5.close();
 }
 
+// --- Kaksi joukkuetta: oikea nimi seurannassa ja joukkueen vaihto ---
+{
+  const ctx6 = await browser.newContext({ viewport: { width: 390, height: 844 }, locale: 'fi-FI' });
+  const tp = await ctx6.newPage();
+  tp.on('pageerror', (e) => errors.push('joukkueet: ' + e.message));
+  await tp.goto('http://localhost:8777/index.html');
+  await tp.evaluate(() => {
+    const iso = (d) => new Date(Date.now() + d * 86400000).toISOString().slice(0, 10);
+    const players = Array.from({ length: 8 }, (_, i) => ({
+      id: 'p' + i, name: 'Pelaaja ' + i, number: i + 1, roles: ['KK'], active: true }));
+    const lineup = () => ({ formation: '8-2-3-2', slots: players.map((p) => p.id), bench: [],
+      positions: {}, drawings: [], staff: [] });
+    localStorage.setItem('pelikirja.v1', JSON.stringify({
+      version: 1, team: { name: 'Ilves Beta', season: '2027' }, players,
+      staff: [], lineups: [], drills: [], tournaments: [],
+      matches: [
+        // Keltaisen ottelu on ensin: seurannan pitää näyttää sen oma nimi.
+        { id: 'k1', date: iso(2), time: '12:00', opponent: 'FC Kelta', home: true, type: 'ottelu',
+          team: 'Ilves Keltainen', venue: 'Vuores', videoUrl: '', notes: '', lineup: lineup(),
+          timing: { status: 'paused', startedAt: null, elapsed: 300, periods: 2, periodMinutes: 25,
+            periodStarts: [0], events: players.map((p, i) => ({ id: 'in' + i, at: 0, type: 'in', playerId: p.id })) } },
+        { id: 'b1', date: iso(6), time: '14:00', opponent: 'FC Beta', home: false, type: 'ottelu',
+          team: 'Ilves Beta', venue: 'Kauppi', videoUrl: '', notes: '', timing: null, lineup: lineup() },
+        { id: 'b2', date: iso(-4), time: '14:00', opponent: 'PJK', home: true, type: 'ottelu',
+          team: 'Ilves Beta', venue: 'Kauppi', videoUrl: '', notes: '', timing: null, lineup: lineup(),
+          result: { gf: 1, ga: 0, events: [], rating: null, ratingMax: 10, notes: '' } },
+      ],
+    }));
+  });
+  await tp.reload();
+  await tp.waitForTimeout(600);
+
+  // 1. Seurannassa näkyy ottelun oma joukkue, ei asetusten joukkuenimi
+  await tp.evaluate(() => { location.hash = '#/ottelu/k1'; });
+  await tp.waitForTimeout(500);
+  await tp.locator('#view .segmented.four button', { hasText: 'Seuranta' }).click();
+  await tp.waitForTimeout(400);
+  const board = (await tp.locator('#view .card.center').first().textContent()).replace(/\s+/g, ' ');
+  if (!board.includes('Ilves Keltainen') || board.includes('Ilves Beta')) {
+    console.error('Seurannassa väärä oma joukkue: ' + board); process.exit(1);
+  }
+  await tp.locator('#view .btn', { hasText: 'Maali' }).first().click();
+  await tp.waitForTimeout(350);
+  const goalLabels = await tp.locator('#overlay .btn').allTextContents();
+  if (!goalLabels.some((t2) => t2.includes('Ilves Keltainen teki maalin'))) {
+    console.error('Maalin kirjauksessa väärä joukkue: ' + JSON.stringify(goalLabels)); process.exit(1);
+  }
+  await tp.locator('#overlay .iconbtn').first().click();
+  await tp.waitForTimeout(250);
+
+  // 2. Yläpalkin joukkuevalinta rajaa ottelupäivän ja ottelulistan
+  await tp.evaluate(() => { location.hash = '#/ottelupaiva'; });
+  await tp.waitForTimeout(450);
+  const chips = (await tp.locator('#view .teambar .chip').allTextContents()).map((t2) => t2.trim());
+  if (chips.join('|') !== 'Kaikki joukkueet|Ilves Beta|Ilves Keltainen') {
+    console.error('Joukkuevalitsin puuttuu tai on väärässä järjestyksessä: ' + JSON.stringify(chips)); process.exit(1);
+  }
+  await tp.locator('#view .teambar .chip', { hasText: 'Ilves Beta' }).click();
+  await tp.waitForTimeout(400);
+  let hero = (await tp.locator('#view .hero').first().textContent()).replace(/\s+/g, ' ');
+  if (!hero.includes('FC Beta') || hero.includes('FC Kelta')) {
+    console.error('Ottelupäivä ei rajautunut joukkueen mukaan: ' + hero.slice(0, 120)); process.exit(1);
+  }
+  if ((await tp.locator('#topbar h1').first().textContent()).trim().indexOf('Ilves Beta') !== 0) {
+    console.error('Otsikko ei kerro valittua joukkuetta'); process.exit(1);
+  }
+  await tp.screenshot({ path: `${SHOT}/18-joukkueen-vaihto.png` });
+
+  await tp.evaluate(() => { location.hash = '#/ottelut'; });
+  await tp.waitForTimeout(450);
+  let listed = (await tp.locator('#view .cards .card').allTextContents()).map((t2) => t2.replace(/\s+/g, ' '));
+  if (listed.some((t2) => t2.includes('FC Kelta')) || !listed.some((t2) => t2.includes('FC Beta'))) {
+    console.error('Ottelulista ei rajautunut joukkueen mukaan: ' + JSON.stringify(listed)); process.exit(1);
+  }
+
+  // 3. Valinta säilyy sivun uudelleenlatauksessa
+  await tp.reload();
+  await tp.waitForTimeout(600);
+  if (!(await tp.locator('#view .teambar .chip.on', { hasText: 'Ilves Beta' }).count())) {
+    console.error('Joukkuevalinta ei säilynyt uudelleenlatauksessa'); process.exit(1);
+  }
+
+  // 4. Tilastot seuraavat valintaa
+  await tp.evaluate(() => { location.hash = '#/tilastot'; });
+  await tp.waitForTimeout(450);
+  const sub = await tp.locator('#topbar .sub').first().textContent();
+  if (!sub.includes('Ilves Beta')) {
+    console.error('Tilastojen otsikko ei kerro joukkuetta: ' + sub); process.exit(1);
+  }
+
+  // 5. Päätaso näyttää kaikki ottelut
+  await tp.locator('#view .teambar .chip', { hasText: 'Kaikki joukkueet' }).click();
+  await tp.waitForTimeout(350);
+  await tp.evaluate(() => { location.hash = '#/ottelut'; });
+  await tp.waitForTimeout(450);
+  listed = (await tp.locator('#view .cards .card').allTextContents()).map((t2) => t2.replace(/\s+/g, ' '));
+  if (!listed.some((t2) => t2.includes('FC Kelta')) || !listed.some((t2) => t2.includes('FC Beta'))) {
+    console.error('Päätaso ei näytä kaikkia otteluita: ' + JSON.stringify(listed)); process.exit(1);
+  }
+  const badges = await tp.locator('#view .cards .badge.team').allTextContents();
+  if (!badges.includes('Ilves Keltainen') || !badges.includes('Ilves Beta')) {
+    console.error('Joukkuemerkit puuttuvat kaikkien otteluiden listalta: ' + JSON.stringify(badges)); process.exit(1);
+  }
+
+  // 6. Uusi tapahtuma saa oletukseksi valitun joukkueen
+  await tp.locator('#view .teambar .chip', { hasText: 'Ilves Keltainen' }).click();
+  await tp.waitForTimeout(350);
+  await tp.locator('#topbar .iconbtn[aria-label="Lisää tapahtuma"]').click();
+  await tp.waitForTimeout(400);
+  const teamValue = await tp.locator('.sheet input[type=text]:visible').nth(1).inputValue();
+  if (teamValue !== 'Ilves Keltainen') {
+    console.error('Uuden tapahtuman joukkue ei tullut valinnasta: ' + teamValue); process.exit(1);
+  }
+  await tp.locator('#overlay .iconbtn').first().click();
+  await tp.waitForTimeout(200);
+
+  console.log('kaksi joukkuetta: seurannassa oikea nimi, vaihto ja päätaso toimivat');
+  await ctx6.close();
+}
+
+
 
 // --- Vanha tähtiarvosana muuttuu kouluasteikolle ---
 {

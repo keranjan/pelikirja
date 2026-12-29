@@ -1,15 +1,20 @@
 // Kauden tilastot: joukkue ja pelaajat.
 import { h } from '../ui.js';
 import { icon } from '../icons.js';
-import { getState, sortedPlayers, isPlayed, averageRating, fmtRating } from '../store.js';
+import {
+  getState, sortedPlayers, isPlayed, averageRating, fmtRating, activeTeam, teamMatches,
+} from '../store.js';
 import { seasonPlayingTime } from './tracking.js';
 import { matchEvents } from '../timing.js';
 
 export function statsView() {
   const st = getState();
-  const played = st.matches.filter(isPlayed);
+  // Yläpalkin joukkuevalinta rajaa tilastot yhteen joukkueeseen.
+  const team = activeTeam();
+  const matches = teamMatches(st.matches);
+  const played = matches.filter(isPlayed);
   // Peliaikaa voi kertyä jo ennen kuin tulos on kirjattu.
-  const tracked = st.matches.filter((m) => m.timing?.events?.some((e) => e.type === 'in'));
+  const tracked = matches.filter((m) => m.timing?.events?.some((e) => e.type === 'in'));
   const body = h('div', { class: 'stack' });
 
   if (!played.length && !tracked.length) {
@@ -98,5 +103,6 @@ export function statsView() {
       : 'Al. = avauskokoonpanossa · Vh. = vaihtopenkillä · M = maalit · S = syötöt' }));
   }
 
-  return { title: 'Tilastot', subtitle: `Kausi ${st.team.season || ''}`.trim(), body };
+  const season = `Kausi ${st.team.season || ''}`.trim();
+  return { title: 'Tilastot', subtitle: team ? `${team} · ${season}` : season, body };
 }

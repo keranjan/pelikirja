@@ -1,7 +1,7 @@
 // Sovelluksen käynnistys ja reititys.
 import { h, clear } from './ui.js';
 import { icon } from './icons.js';
-import { getState, subscribe, applyTheme } from './store.js';
+import { getState, subscribe, applyTheme, matchTeams, activeTeam, setActiveTeam } from './store.js';
 import { setRenderer } from './router.js';
 import { homeView } from './views/home.js';
 import { matchesView } from './views/matches.js';
@@ -59,6 +59,25 @@ function renderTabs() {
   }
 }
 
+// Joukkueen valinta näkyy niillä välilehdillä, joiden sisältö on
+// joukkuekohtaista. Yhden joukkueen käyttäjä ei näe valitsinta lainkaan.
+const TEAM_TABS = ['#/ottelupaiva', '#/ottelut', '#/tilastot'];
+
+function teamPicker() {
+  if (!TEAM_TABS.includes(currentTab)) return null;
+  const teams = matchTeams();
+  if (teams.length < 2) return null;
+  const current = activeTeam();
+  const chip = (name, label) => h('button', {
+    class: `chip${current === name ? ' on' : ''}`,
+    'aria-pressed': current === name ? 'true' : 'false',
+    onclick: () => setActiveTeam(name),
+  }, label);
+  return h('div', { class: 'teambar chips scroll-x' },
+    chip('', 'Kaikki joukkueet'),
+    ...teams.map((name) => chip(name, name)));
+}
+
 function render() {
   applyTheme();
   const { spec, params } = resolve();
@@ -94,6 +113,8 @@ function render() {
   const keepScroll = location.hash === renderedHash;
   const scrollTop = view.scrollTop;
   clear(view);
+  const picker = teamPicker();
+  if (picker) view.append(picker);
   view.append(page.body);
   view.scrollTop = keepScroll ? scrollTop : 0;
   renderedHash = location.hash;
