@@ -293,16 +293,23 @@ function resultTab(m) {
     result: { ...r, [key]: Math.max(0, (r[key] || 0) + delta) },
   });
 
-  const counter = (label, key) => h('div', { class: 'card center', style: 'flex:1' },
-    h('div', { class: 'tiny muted bold ellip', text: label }),
-    h('div', { class: 'row', style: 'justify-content:center;gap:14px;margin-top:6px' },
-      h('button', { class: 'iconbtn', onclick: () => setScore(key, -1) }, '−'),
-      h('span', { style: 'font-size:32px;font-weight:800;min-width:38px;font-variant-numeric:tabular-nums', text: String(r[key] || 0) }),
-      h('button', { class: 'iconbtn', onclick: () => setScore(key, 1) }, '＋')));
+  // Tulostaulu: nimi, maalimäärä ja säätöpainikkeet allekkain, jotta molemmat
+  // puolet mahtuvat myös kapeimmalle puhelimelle ilman leikkautumista.
+  // Ruudukon sarakkeet: koti, väliviiva, vieras. Nimet, luvut ja painikkeet ovat
+  // omilla riveillään, joten puolet pysyvät kohdakkain ja mahtuvat kapeallekin näytölle.
+  const counter = (label, key, own, side) => [
+    h('div', { class: `tiny bold scoreside-name${own ? ' accent' : ' muted'}`,
+      style: `grid-area:nimi${side}`, text: label }),
+    h('div', { class: 'scoreside-value tnum', style: `grid-area:luku${side}`, text: String(r[key] || 0) }),
+    h('div', { class: 'scoreside-steps', style: `grid-area:nappi${side}` },
+      h('button', { class: 'iconbtn', 'aria-label': `${label}: vähennä maali`, onclick: () => setScore(key, -1) }, '−'),
+      h('button', { class: 'iconbtn', 'aria-label': `${label}: lisää maali`, onclick: () => setScore(key, 1) }, '＋')),
+  ];
 
-  wrap.append(h('div', { class: 'row', style: 'gap:10px;align-items:stretch' },
-    counter(m.home ? ownTeamName(m) : (m.opponent || 'Vastustaja'), m.home ? 'gf' : 'ga'),
-    counter(m.home ? (m.opponent || 'Vastustaja') : ownTeamName(m), m.home ? 'ga' : 'gf')));
+  wrap.append(h('div', { class: 'card scorebox' },
+    counter(m.home ? ownTeamName(m) : (m.opponent || 'Vastustaja'), m.home ? 'gf' : 'ga', m.home, 1),
+    h('div', { class: 'scorebox-dash', text: '–' }),
+    counter(m.home ? (m.opponent || 'Vastustaja') : ownTeamName(m), m.home ? 'ga' : 'gf', !m.home, 2)));
 
   const outcome = r.gf > r.ga ? ['win', 'Voitto'] : r.gf === r.ga ? ['draw', 'Tasapeli'] : ['loss', 'Tappio'];
   wrap.append(h('div', { class: 'center' }, h('span', { class: `badge ${outcome[0]}`, text: outcome[1] })));

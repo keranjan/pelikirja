@@ -8,6 +8,9 @@ import {
   sortedStaff, addStaff, updateStaff, removeStaff, STAFF_ROLES,
 } from '../store.js';
 
+// Haku säilyy näkymän uudelleenpiirrossa, muttei sovelluksen tilassa.
+let query = '';
+
 export function playersView() {
   const players = sortedPlayers(getState().players);
   const body = h('div', { class: 'stack' });
@@ -32,32 +35,64 @@ export function playersView() {
   const inactive = roster.filter((p) => p.active === false);
   const archived = players.filter((p) => p.archived);
 
-  // Lyhyet pelipaikkakoodit pitävät rivin kapeana myös puhelimessa.
+  // Yksi rivi pelaajaa kohden: numero, nimi ja pelipaikat. Näin koko ryhmä
+  // mahtuu kerralla ruudulle isossakin joukkueessa.
   const card = (p) => h('button', {
-    class: 'card row compact', onclick: () => openPlayerSheet(p),
+    class: 'card row compact player-row', onclick: () => openPlayerSheet(p),
   },
     h('span', { class: `numchip sm${p.archived ? '' : ' accent'}`, text: p.number ?? '–' }),
-    h('span', { class: 'grow' },
-      h('div', { class: 'bold ellip', text: p.name }),
-      h('div', { class: 'tiny muted ellip', text: (p.roles || []).join(' · ') || 'Ei pelipaikkoja' })),
+    h('span', { class: 'grow bold ellip', text: p.name }),
     p.archived ? h('span', { class: 'badge', text: 'Arkistoitu' }) : null,
+    (p.roles || []).length ? h('span', { class: 'badge role', text: p.roles.join(' · ') }) : null,
     h('span', { class: 'muted', text: '›' }));
 
-  body.append(h('div', { class: 'section-title', text: `Pelaajat (${active.length})` }));
-  body.append(h('div', { class: 'cards tight' }, active.map(card)));
+  // Haku tulee näkyviin vasta isommassa ryhmässä, jottei se vie tilaa turhaan.
+  const matches = (p) => {
+    const q = query.trim().toLowerCase();
+    if (!q) return true;
+    return `${p.name} ${p.number ?? ''} ${(p.roles || []).join(' ')}`.toLowerCase().includes(q);
+  };
+  const lists = h('div', { class: 'stack' });
 
-  if (inactive.length) {
-    body.append(h('div', { class: 'section-title', text: `Ei käytettävissä (${inactive.length})` }));
-    body.append(h('div', { class: 'cards tight' }, inactive.map(card)));
-  }
+  const paint = () => {
+    lists.replaceChildren();
+    const shown = active.filter(matches);
+    const shownOff = inactive.filter(matches);
+    const shownArch = archived.filter(matches);
+    if (!shown.length && !shownOff.length && !shownArch.length) {
+      lists.append(h('p', { class: 'muted', style: 'margin:18px 2px',
+        text: `Ei osumia haulla "${query.trim()}".` }));
+      return;
+    }
+    if (shown.length) {
+      lists.append(h('div', { class: 'section-title', text: `Pelaajat (${shown.length})` }));
+      lists.append(h('div', { class: 'cards tight' }, shown.map(card)));
+    }
+    if (shownOff.length) {
+      lists.append(h('div', { class: 'section-title', text: `Ei käytettävissä (${shownOff.length})` }));
+      lists.append(h('div', { class: 'cards tight' }, shownOff.map(card)));
+    }
+    // Arkistoidut eivät ole enää ryhmässä, mutta heidän historiansa säilyy.
+    if (shownArch.length) {
+      lists.append(h('div', { class: 'section-title', text: `Arkistoidut (${shownArch.length})` }));
+      lists.append(h('div', { class: 'cards tight' }, shownArch.map(card)));
+      lists.append(h('p', { class: 'tiny muted', style: 'margin:8px 2px 0',
+        text: 'Arkistoituja ei voi valita kokoonpanoon, mutta heidän maalinsa, syöttönsä ja peliaikansa säilyvät tilastoissa.' }));
+    }
+  };
 
-  // Arkistoidut eivät ole enää ryhmässä, mutta heidän historiansa säilyy.
-  if (archived.length) {
-    body.append(h('div', { class: 'section-title', text: `Arkistoidut (${archived.length})` }));
-    body.append(h('div', { class: 'cards tight' }, archived.map(card)));
-    body.append(h('p', { class: 'tiny muted', style: 'margin:8px 2px 0',
-      text: 'Arkistoituja ei voi valita kokoonpanoon, mutta heidän maalinsa, syöttönsä ja peliaikansa säilyvät tilastoissa.' }));
+  if (roster.length > 10) {
+    const field = h('input', {
+      type: 'search', value: query, placeholder: 'Hae nimellä, numerolla tai pelipaikalla',
+      'aria-label': 'Hae pelaajaa', autocomplete: 'off', enterkeyhint: 'search',
+      oninput: (e) => { query = e.target.value; paint(); },
+    });
+    body.append(h('div', { class: 'searchbar' }, field));
+  } else {
+    query = '';
   }
+  paint();
+  body.append(lists);
 
   body.append(h('div', { class: 'section-title', text: `Valmentajat ja toimihenkilöt (${staff.length})` }));
   if (staff.length) {

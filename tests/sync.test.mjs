@@ -434,12 +434,13 @@ if (uiName !== 'Ilves Keltainen 07') {
 } else {
   console.log('asetuksista nimetty joukkue siirtyi toiselle laitteelle:', uiName);
 }
-// Nimi näkyy myös etusivun otsikossa
+// Nimi näkyy myös etusivun yläpalkissa: otsikkona tai joukkuevalitsimen
+// painikkeena, kun otteluita on usealle joukkueelle.
 await b.page.evaluate(() => { location.hash = '#/ottelupaiva'; });
 await b.page.waitForTimeout(300);
-const heading = (await b.page.locator('#topbar h1').textContent()).trim();
-if (!heading.startsWith('Ilves Keltainen 07')) fail(`etusivun otsikko ei päivittynyt: ${heading}`);
-else console.log('etusivun otsikko laitteella B:', heading);
+const topbar = (await b.page.locator('#topbar').textContent()).replace(/\s+/g, ' ').trim();
+if (!topbar.includes('Ilves Keltainen 07')) fail(`etusivun yläpalkki ei päivittynyt: ${topbar}`);
+else console.log('etusivun yläpalkki laitteella B:', topbar.slice(0, 60));
 
 // --- Uusi laite, jolle on annettu nimi ennen kirjautumista ---
 const c = await device('laite C');

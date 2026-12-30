@@ -28,15 +28,23 @@ Asettelu mukautuu näytön kokoon kolmessa portaassa:
 Kenttäkuvan leveys lasketaan käytettävissä olevasta korkeudesta, joten
 kokoonpano mahtuu ruudulle ilman vierittämistä myös tabletilla.
 
+Painikkeet, välilehdet ja suodatinpainikkeet ovat vähintään 44 pikseliä
+korkeita, jotta ne osuu myös kentän laidalla kiireessä. Savutesti tarkistaa
+mitat jokaisella ajolla.
+
 ## Ominaisuudet
 
 **Ottelupäivä (etusivu)**
+- Tyhjä sovellus ohjaa kolmella askeleella alkuun: joukkueen nimi, pelaajat ja
+  ensimmäinen tapahtuma. Kortti katoaa, kun askeleet on tehty
 - Seuraava ottelu isona: vastustaja, paikka, kellonaika ja lähtölaskenta
 - Kokoonpanon tila mittarina ja pikkukenttänä yhdellä silmäyksellä
 - Viimeisin tulos maalintekijöineen ja videolinkkeineen
 - Kauden luvut: ottelut, voitot–tasapelit–tappiot ja maalit
 
 **Ryhmä**
+- Yksi rivi pelaajaa kohden: numero, nimi ja pelipaikat. Yli kymmenen pelaajan
+  ryhmässä listan yläpuolella on haku (nimi, numero tai pelipaikka)
 - Pelaajakortti: nimi, pelinumero, vahvempi jalka, muistiinpanot
 - Pelipaikat (MV, LP, KP, AKK, KK, YKK, LH, KH) – sovellus ehdottaa niiden perusteella sopivia pelaajia
 - Merkintä "ei käytettävissä" pidempiaikaisille poissaoloille
@@ -130,7 +138,9 @@ kokoonpano mahtuu ruudulle ilman vierittämistä myös tabletilla.
 - Ottelut, turnaukset ja harjoituspelit: päivä, aika, vastustaja, paikka, koti/vieras, muistiinpanot
 - Tulevat tapahtumat aikajärjestyksessä, mukana lähtölaskenta ja kokoonpanon täyttöaste
 - Jokaisella ottelulla oma kokoonpanonsa
-- Tulos: maalit puolittain sekä ottelun tapahtumat aikajärjestyksessä
+- Tulos: tulostaulu, jossa oma joukkue on korostettu ja molempien maaleja
+  säädetään numeron alla olevista painikkeista – taulu mahtuu kapeimmallekin
+  puhelimelle. Alla ottelun tapahtumat aikajärjestyksessä
 - Valmentajan arvio: ottelun arvosana kouluasteikolla 4–10 puolikkaan
   tarkkuudella (esim. 8,5) ja sanallinen analyysi; arvosana näkyy
   ottelukorteissa ja sen kauden keskiarvo Tilastot-välilehdellä

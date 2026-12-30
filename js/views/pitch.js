@@ -80,7 +80,7 @@ export function renderLineupEditor(lineup, commit) {
   /* --- Tila: kokoonpano vai taktiikka --- */
   const setMode = (value) => { mode = value; commit(() => {}); };
   wrap.append(h('div', { class: 'segmented mode-switch' },
-    h('button', { class: mode === 'kokoonpano' ? 'on' : '', onclick: () => setMode('kokoonpano') }, 'Kokoonpano'),
+    h('button', { class: mode === 'kokoonpano' ? 'on' : '', onclick: () => setMode('kokoonpano') }, 'Kentällä'),
     h('button', { class: mode === 'taktiikka' ? 'on' : '', onclick: () => setMode('taktiikka') }, 'Taktiikka')));
 
   /* --- Systeemin valinta --- */

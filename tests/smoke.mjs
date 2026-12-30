@@ -512,7 +512,7 @@ const cleared = await page.evaluate(() =>
   JSON.parse(localStorage.getItem('pelikirja.v1')).matches[0].lineup.positions);
 if (Object.keys(cleared).length) { console.error('Paikkojen palautus ei toiminut'); process.exit(1); }
 
-await page.locator('#view .mode-switch button', { hasText: 'Kokoonpano' }).click();
+await page.locator('#view .mode-switch button', { hasText: 'Kentällä' }).click();
 await page.waitForTimeout(250);
 
 // Valmentaja mukaan otteluun
@@ -887,8 +887,37 @@ if (afterDelete !== beforeDelete - 1 || scoreAfter !== scoreBefore - 1) {
 }
 console.log(`tuloksen aikajana: maalintekijä ja aika muokattavissa, poisto vie vastustajan maalin (${scoreBefore}->${scoreAfter})`);
 
-const shownScore = await page.locator('#view .card.center').first().textContent();
-console.log(`tulokset: ${timelineTimes.length} tapahtumaa aikajärjestyksessä, tulos ${shownScore.replace(/\s+/g, ' ').trim().slice(0, 24)}`);
+// Tulostaulu näyttää molemmat puolet oikein päin eikä leikkaudu kapealla näytöllä.
+const shownScore = await page.locator('#view .scoreside-value').allTextContents();
+const storedScore = await page.evaluate(() => {
+  const m = JSON.parse(localStorage.getItem('pelikirja.v1')).matches[0];
+  return { gf: m.result.gf, ga: m.result.ga, home: m.home };
+});
+const wantScore = storedScore.home
+  ? [String(storedScore.gf), String(storedScore.ga)]
+  : [String(storedScore.ga), String(storedScore.gf)];
+if (shownScore.join('–') !== wantScore.join('–')) {
+  console.error(`Tulostaulu näyttää ${shownScore.join('–')}, pitäisi olla ${wantScore.join('–')}`);
+  process.exit(1);
+}
+const scoreFit = await page.evaluate(() => {
+  const card = document.querySelector('#view .scorebox').getBoundingClientRect();
+  const steps = [...document.querySelectorAll('#view .scoreside-steps .iconbtn')];
+  const rects = steps.map((b) => b.getBoundingClientRect());
+  return {
+    left: Math.round(Math.min(...rects.map((r) => r.left))),
+    right: Math.round(Math.max(...rects.map((r) => r.right))),
+    card: [Math.round(card.left), Math.round(card.right)],
+    vw: window.innerWidth, count: steps.length,
+  };
+});
+// Painikkeiden pitää mahtua sekä ruudulle että tulostaulun sisään.
+if (scoreFit.count !== 4 || scoreFit.left < 0 || scoreFit.right > scoreFit.vw
+  || scoreFit.left < scoreFit.card[0] || scoreFit.right > scoreFit.card[1]) {
+  console.error(`Tulostaulun painikkeet eivät mahdu: ${JSON.stringify(scoreFit)}`);
+  process.exit(1);
+}
+console.log(`tulokset: ${timelineTimes.length} tapahtumaa aikajärjestyksessä, tulos ${shownScore.join('–')}, painikkeet ruudulla`);
 // Veo-videolinkki
 await tapText('Lisää videolinkki');
 await page.waitForTimeout(200);
@@ -2387,6 +2416,76 @@ for (const [label, size] of [['tabletti pysty', { width: 800, height: 1280 }],
   }
   console.log('vanhat tähtiarvosanat kouluasteikolla:', migrated.join(' · '));
   await ctx2.close();
+}
+
+// --- Aloituskortti, kosketusalueet ja ryhmän haku ---
+{
+  const ctx10 = await browser.newContext({ viewport: { width: 390, height: 844 }, locale: 'fi-FI' });
+  const up = await ctx10.newPage();
+  up.on('pageerror', (e) => errors.push('aloitus: ' + e.message));
+  await up.goto('http://localhost:8777/index.html');
+  await up.evaluate(() => localStorage.clear());
+  await up.reload();
+  await up.waitForTimeout(500);
+
+  // Tyhjä sovellus ohjaa kolmella askeleella eteenpäin.
+  const steps = await up.locator('#view .start-step').allTextContents();
+  const progress = await up.locator('#view .start-card .badge').textContent();
+  if (steps.length !== 3 || progress.trim() !== '0/3') {
+    console.error(`Aloituskortti puuttuu tai on vajaa: ${steps.length} askelta, ${progress}`); process.exit(1);
+  }
+  if (!steps.join(' ').includes('Lisää pelaajat')) {
+    console.error('Aloituskortti ei ohjaa pelaajien lisäämiseen: ' + steps.join(' | ')); process.exit(1);
+  }
+  // Askel vie oikeaan näkymään.
+  await up.locator('#view .start-step', { hasText: 'Lisää pelaajat' }).click();
+  await up.waitForTimeout(400);
+  if (!(await up.evaluate(() => location.hash)).includes('pelaajat')) {
+    console.error('Aloituksen askel ei avannut ryhmää'); process.exit(1);
+  }
+
+  // Valmis sovellus ei näytä aloituskorttia.
+  await up.evaluate(() => {
+    const players = Array.from({ length: 12 }, (_, i) => ({
+      id: 'p' + i, name: 'Pelaaja ' + (i + 1), number: i + 1, roles: i === 0 ? ['MV'] : ['KK'], active: true }));
+    localStorage.setItem('pelikirja.v1', JSON.stringify({
+      version: 1, team: { name: 'Ilves Beta', season: '2027' }, players, staff: [], lineups: [],
+      drills: [], tournaments: [],
+      matches: [{ id: 'm1', date: '2027-05-01', time: '12:00', opponent: 'FC Testi', home: true,
+        type: 'ottelu', venue: '', videoUrl: '', notes: '',
+        lineup: { formation: '8-2-3-2', slots: [], bench: [], positions: {}, drawings: [] }, timing: null }],
+    }));
+  });
+  await up.reload();
+  await up.waitForTimeout(500);
+  if (await up.locator('#view .start-card').count()) {
+    console.error('Aloituskortti jäi näkyviin, vaikka sovellus on käytössä'); process.exit(1);
+  }
+
+  // Kosketusalueet: kentän laidalla painikkeen pitää olla vähintään 44 px korkea.
+  for (const hash of ['#/ottelupaiva', '#/ottelut', '#/pelaajat', '#/ottelu/m1']) {
+    await up.evaluate((x) => { location.hash = x; }, hash);
+    await up.waitForTimeout(400);
+    const small = await up.evaluate(() => [...document.querySelectorAll('#topbar button, #view .segmented button, #view .chip, #topbar .chip')]
+      .map((el) => ({ t: (el.textContent || '').trim().slice(0, 14), h: Math.round(el.getBoundingClientRect().height) }))
+      .filter((x) => x.h > 0 && x.h < 44));
+    if (small.length) {
+      console.error(`Liian matalia painikkeita (${hash}): ` + JSON.stringify(small)); process.exit(1);
+    }
+  }
+
+  // Ryhmän haku rajaa listan.
+  await up.evaluate(() => { location.hash = '#/pelaajat'; });
+  await up.waitForTimeout(450);
+  const all = await up.locator('#view .player-row').count();
+  await up.locator('.searchbar input').fill('Pelaaja 7');
+  await up.waitForTimeout(300);
+  const hit = await up.locator('#view .player-row').count();
+  if (all !== 12 || hit !== 1) {
+    console.error(`Ryhmän haku ei rajaa listaa: ${all} -> ${hit}`); process.exit(1);
+  }
+  console.log(`aloitus, kosketusalueet ja ryhmän haku kunnossa (${all} pelaajaa -> ${hit} osuma)`);
+  await ctx10.close();
 }
 
 await browser.close();

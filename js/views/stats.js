@@ -2,7 +2,7 @@
 import { h } from '../ui.js';
 import { icon } from '../icons.js';
 import {
-  getState, sortedPlayers, isPlayed, averageRating, fmtRating, activeTeam, teamMatches,
+  getState, sortedPlayers, isPlayed, averageRating, fmtRating, activeTeam, activeTeamLabel, teamMatches,
 } from '../store.js';
 import { seasonPlayingTime } from './tracking.js';
 import { matchEvents } from '../timing.js';
@@ -104,5 +104,5 @@ export function statsView() {
   }
 
   const season = `Kausi ${st.team.season || ''}`.trim();
-  return { title: 'Tilastot', subtitle: team ? `${team} · ${season}` : season, body };
+  return { title: 'Tilastot', subtitle: [activeTeamLabel(), season].filter(Boolean).join(' · '), body };
 }

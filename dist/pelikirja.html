@@ -233,7 +233,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
   display: flex; align-items: center; gap: 12px; min-height: 60px;
 }
 /* Joukkuevalinta omalle rivilleen yläpalkin alle. */
-#topbar .teambar { margin: 0; padding: 0 16px 12px; }
+#topbar .teambar { margin: 0; padding: 0 16px 10px; }
 #topbar h1 {
   flex: 1; margin: 0;
   font-family: var(--display); font-size: 21px; font-weight: 700;
@@ -542,9 +542,9 @@ a.btn { text-decoration: none; }
   margin: 0 -16px; padding: 2px 16px;
 }
 .chips.scroll-x::-webkit-scrollbar { display: none; }
-.chips.scroll-x .chip { flex: none; min-height: 34px; padding: 6px 12px; font-size: 12.5px; }
+.chips.scroll-x .chip { flex: none; min-height: 44px; padding: 6px 14px; font-size: 13px; }
 .chip {
-  min-height: 40px; padding: 8px 14px; border-radius: 999px;
+  min-height: 44px; padding: 10px 14px; border-radius: 999px;
   background: var(--surface); border: 1px solid var(--line-strong); color: var(--ink-2);
   font-size: 13.5px; font-weight: 600; cursor: pointer;
 }
@@ -556,10 +556,37 @@ a.btn { text-decoration: none; }
   background: var(--surface-2); border: 1px solid var(--line);
 }
 .segmented button {
-  flex: 1; padding: 9px 6px; border: 0; border-radius: 9px;
+  /* 44 px on pienin kosketusalue, jonka tavoittaa luotettavasti kentän laidalla. */
+  flex: 1; min-height: 44px; padding: 9px 6px; border: 0; border-radius: 9px;
   background: none; color: var(--ink-2); font-size: 13.5px; font-weight: 600; cursor: pointer;
 }
 .segmented button.on { background: var(--surface); color: var(--ink); box-shadow: var(--shadow-sm); }
+
+/* Tulostaulu: kaksi puolta ja väliviiva. Painikkeet ovat numeron alla, jotta
+   rivi mahtuu myös 320 pikselin levyiselle näytölle. */
+.scorebox {
+  display: grid; gap: 6px 10px;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  grid-template-areas:
+    "nimi1  .     nimi2"
+    "luku1  viiva luku2"
+    "nappi1 .     nappi2";
+  align-items: center; justify-items: center;
+}
+.scoreside-name {
+  text-align: center; line-height: 1.25;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+}
+.scoreside-name.accent { color: var(--accent); }
+.scoreside-value {
+  font-family: var(--display); font-size: 40px; font-weight: 800; line-height: 1;
+}
+.scoreside-steps { display: flex; gap: 10px; margin-top: 2px; }
+.scorebox-dash {
+  grid-area: viiva;
+  font-family: var(--display); font-size: 28px; font-weight: 800; color: var(--ink-3);
+  line-height: 1;
+}
 
 /* ---------- Ottelukello ---------- */
 
@@ -940,6 +967,31 @@ html.board-open, html.board-open body { overflow: hidden; }
 .list-item:active { background: var(--surface-2); }
 .list-item.off { opacity: .5; }
 .list-item.sel { border-color: var(--accent); background: var(--accent-soft); }
+
+/* ---------- Ryhmälista ---------- */
+
+.player-row { min-height: 56px; }
+.badge.role { font-size: 10.5px; letter-spacing: .02em; }
+.searchbar input {
+  width: 100%; min-height: 44px; padding: 10px 14px; border-radius: 12px;
+  background: var(--surface); border: 1px solid var(--line-strong); color: var(--ink);
+  font: inherit; font-size: 15px; -webkit-appearance: none;
+}
+.searchbar input:focus { outline: 2px solid var(--accent-line); outline-offset: 1px; }
+
+/* ---------- Aloituskortti ---------- */
+
+.start-card { gap: 14px; }
+.start-title { font-family: var(--display); font-size: 24px; font-weight: 800; margin: 2px 0 0; }
+.start-step { margin-bottom: 0; min-height: 56px; }
+.start-step + .start-step { margin-top: 8px; }
+.start-mark {
+  flex: none; width: 26px; height: 26px; border-radius: 999px;
+  display: grid; place-items: center; font-size: 14px; font-weight: 800;
+  border: 2px solid var(--line-strong); color: var(--accent); background: var(--surface);
+}
+.start-step.done .start-mark { background: var(--accent-soft); border-color: var(--accent-line); }
+.start-step.done .bold { color: var(--ink-2); text-decoration: line-through; }
 
 /* ---------- Ilmoitus ---------- */
 
@@ -2589,6 +2641,16 @@ function setActiveTeam(name) {
 }
 
 /** Rajaa ottelut valittuun joukkueeseen. */
+/**
+ * Otsikoissa käytettävä nimi: valittu joukkue, "Kaikki joukkueet" kun valintaa
+ * ei ole ja joukkueita on useampi, muuten asetusten joukkuenimi.
+ */
+function activeTeamLabel() {
+  const team = activeTeam();
+  if (team) return team;
+  return matchTeams().length > 1 ? 'Kaikki joukkueet' : (state.team.name || '');
+}
+
 function teamMatches(matches, team = activeTeam()) {
   return team ? matches.filter((m) => ownTeamName(m) === team) : matches;
 }
@@ -2856,7 +2918,7 @@ function importJSON(text) {
   replaceState(data);
 }
 
-return { uid, STAFF_ROLES, emptyLineup, getState, subscribe, subscribeAll, save, update, replaceState, resetAll, applyTheme, playerById, playerName, sortedPlayers, addPlayer, updatePlayer, isSelectable, rosterPlayers, archivePlayer, restorePlayer, removePlayer, staffById, staffName, sortedStaff, addStaff, updateStaff, removeStaff, toggleLineupStaff, lineupById, addLineup, removeLineup, tournamentById, sortedTournaments, tournamentGames, addTournament, updateTournament, removeTournament, addGroup, updateGroup, removeGroup, addGroupResult, removeGroupResult, drillById, sortedDrills, addDrill, updateDrill, removeDrill, matchById, addMatch, RATING_MIN, RATING_MAX, RATING_STEP, RATINGS, ratingLabel, fmtRating, clampRating, averageRating, scoreText, ownTeamName, matchTeams, activeTeam, setActiveTeam, teamMatches, updateMatch, removeMatch, ensureTiming, startTiming, startNextPeriod, pauseTiming, endTiming, resetTiming, substitute, recordGoal, recordCard, updateTimingEvent, removeTimingEvents, removeResultEvent, moveTimingEvents, playersOnField, matchKickoff, isPlayed, sortedMatches, upcomingMatches, pastMatches, setFormation, assignToSlot, clearSlots, inSquad, toggleSquad, absentIds, lineupRole, cloneLineup, addStroke, undoStroke, clearDrawings, movePlayer, resetPositions, hasTactics, exportJSON, importJSON };
+return { uid, STAFF_ROLES, emptyLineup, getState, subscribe, subscribeAll, save, update, replaceState, resetAll, applyTheme, playerById, playerName, sortedPlayers, addPlayer, updatePlayer, isSelectable, rosterPlayers, archivePlayer, restorePlayer, removePlayer, staffById, staffName, sortedStaff, addStaff, updateStaff, removeStaff, toggleLineupStaff, lineupById, addLineup, removeLineup, tournamentById, sortedTournaments, tournamentGames, addTournament, updateTournament, removeTournament, addGroup, updateGroup, removeGroup, addGroupResult, removeGroupResult, drillById, sortedDrills, addDrill, updateDrill, removeDrill, matchById, addMatch, RATING_MIN, RATING_MAX, RATING_STEP, RATINGS, ratingLabel, fmtRating, clampRating, averageRating, scoreText, ownTeamName, matchTeams, activeTeam, setActiveTeam, activeTeamLabel, teamMatches, updateMatch, removeMatch, ensureTiming, startTiming, startNextPeriod, pauseTiming, endTiming, resetTiming, substitute, recordGoal, recordCard, updateTimingEvent, removeTimingEvents, removeResultEvent, moveTimingEvents, playersOnField, matchKickoff, isPlayed, sortedMatches, upcomingMatches, pastMatches, setFormation, assignToSlot, clearSlots, inSquad, toggleSquad, absentIds, lineupRole, cloneLineup, addStroke, undoStroke, clearDrawings, movePlayer, resetPositions, hasTactics, exportJSON, importJSON };
 };
 
 __mods['merge'] = () => {
@@ -3871,7 +3933,7 @@ function renderLineupEditor(lineup, commit) {
   /* --- Tila: kokoonpano vai taktiikka --- */
   const setMode = (value) => { mode = value; commit(() => {}); };
   wrap.append(h('div', { class: 'segmented mode-switch' },
-    h('button', { class: mode === 'kokoonpano' ? 'on' : '', onclick: () => setMode('kokoonpano') }, 'Kokoonpano'),
+    h('button', { class: mode === 'kokoonpano' ? 'on' : '', onclick: () => setMode('kokoonpano') }, 'Kentällä'),
     h('button', { class: mode === 'taktiikka' ? 'on' : '', onclick: () => setMode('taktiikka') }, 'Taktiikka')));
 
   /* --- Systeemin valinta --- */
@@ -6355,6 +6417,9 @@ const {
   archivePlayer, restorePlayer,
   sortedStaff, addStaff, updateStaff, removeStaff, STAFF_ROLES,
 } = __req('store');
+// Haku säilyy näkymän uudelleenpiirrossa, muttei sovelluksen tilassa.
+let query = '';
+
 function playersView() {
   const players = sortedPlayers(getState().players);
   const body = h('div', { class: 'stack' });
@@ -6379,32 +6444,64 @@ function playersView() {
   const inactive = roster.filter((p) => p.active === false);
   const archived = players.filter((p) => p.archived);
 
-  // Lyhyet pelipaikkakoodit pitävät rivin kapeana myös puhelimessa.
+  // Yksi rivi pelaajaa kohden: numero, nimi ja pelipaikat. Näin koko ryhmä
+  // mahtuu kerralla ruudulle isossakin joukkueessa.
   const card = (p) => h('button', {
-    class: 'card row compact', onclick: () => openPlayerSheet(p),
+    class: 'card row compact player-row', onclick: () => openPlayerSheet(p),
   },
     h('span', { class: `numchip sm${p.archived ? '' : ' accent'}`, text: p.number ?? '–' }),
-    h('span', { class: 'grow' },
-      h('div', { class: 'bold ellip', text: p.name }),
-      h('div', { class: 'tiny muted ellip', text: (p.roles || []).join(' · ') || 'Ei pelipaikkoja' })),
+    h('span', { class: 'grow bold ellip', text: p.name }),
     p.archived ? h('span', { class: 'badge', text: 'Arkistoitu' }) : null,
+    (p.roles || []).length ? h('span', { class: 'badge role', text: p.roles.join(' · ') }) : null,
     h('span', { class: 'muted', text: '›' }));
 
-  body.append(h('div', { class: 'section-title', text: `Pelaajat (${active.length})` }));
-  body.append(h('div', { class: 'cards tight' }, active.map(card)));
+  // Haku tulee näkyviin vasta isommassa ryhmässä, jottei se vie tilaa turhaan.
+  const matches = (p) => {
+    const q = query.trim().toLowerCase();
+    if (!q) return true;
+    return `${p.name} ${p.number ?? ''} ${(p.roles || []).join(' ')}`.toLowerCase().includes(q);
+  };
+  const lists = h('div', { class: 'stack' });
 
-  if (inactive.length) {
-    body.append(h('div', { class: 'section-title', text: `Ei käytettävissä (${inactive.length})` }));
-    body.append(h('div', { class: 'cards tight' }, inactive.map(card)));
-  }
+  const paint = () => {
+    lists.replaceChildren();
+    const shown = active.filter(matches);
+    const shownOff = inactive.filter(matches);
+    const shownArch = archived.filter(matches);
+    if (!shown.length && !shownOff.length && !shownArch.length) {
+      lists.append(h('p', { class: 'muted', style: 'margin:18px 2px',
+        text: `Ei osumia haulla "${query.trim()}".` }));
+      return;
+    }
+    if (shown.length) {
+      lists.append(h('div', { class: 'section-title', text: `Pelaajat (${shown.length})` }));
+      lists.append(h('div', { class: 'cards tight' }, shown.map(card)));
+    }
+    if (shownOff.length) {
+      lists.append(h('div', { class: 'section-title', text: `Ei käytettävissä (${shownOff.length})` }));
+      lists.append(h('div', { class: 'cards tight' }, shownOff.map(card)));
+    }
+    // Arkistoidut eivät ole enää ryhmässä, mutta heidän historiansa säilyy.
+    if (shownArch.length) {
+      lists.append(h('div', { class: 'section-title', text: `Arkistoidut (${shownArch.length})` }));
+      lists.append(h('div', { class: 'cards tight' }, shownArch.map(card)));
+      lists.append(h('p', { class: 'tiny muted', style: 'margin:8px 2px 0',
+        text: 'Arkistoituja ei voi valita kokoonpanoon, mutta heidän maalinsa, syöttönsä ja peliaikansa säilyvät tilastoissa.' }));
+    }
+  };
 
-  // Arkistoidut eivät ole enää ryhmässä, mutta heidän historiansa säilyy.
-  if (archived.length) {
-    body.append(h('div', { class: 'section-title', text: `Arkistoidut (${archived.length})` }));
-    body.append(h('div', { class: 'cards tight' }, archived.map(card)));
-    body.append(h('p', { class: 'tiny muted', style: 'margin:8px 2px 0',
-      text: 'Arkistoituja ei voi valita kokoonpanoon, mutta heidän maalinsa, syöttönsä ja peliaikansa säilyvät tilastoissa.' }));
+  if (roster.length > 10) {
+    const field = h('input', {
+      type: 'search', value: query, placeholder: 'Hae nimellä, numerolla tai pelipaikalla',
+      'aria-label': 'Hae pelaajaa', autocomplete: 'off', enterkeyhint: 'search',
+      oninput: (e) => { query = e.target.value; paint(); },
+    });
+    body.append(h('div', { class: 'searchbar' }, field));
+  } else {
+    query = '';
   }
+  paint();
+  body.append(lists);
 
   body.append(h('div', { class: 'section-title', text: `Valmentajat ja toimihenkilöt (${staff.length})` }));
   if (staff.length) {
@@ -6597,7 +6694,7 @@ const { icon } = __req('icons');
 const { h, sheet, toast, fmtShortDate, countdownText, videoInfo } = __req('ui');
 const {
   getState, upcomingMatches, pastMatches, addMatch, updateMatch, matchKickoff,
-  matchTeams, activeTeam, teamMatches, ownTeamName,
+  matchTeams, activeTeam, activeTeamLabel, teamMatches, ownTeamName,
   fmtRating, scoreText, addTournament, tournamentById, sortedTournaments, tournamentGames,
 } = __req('store');
 const { tournamentDays, record, plural } = __req('tournaments');
@@ -6648,7 +6745,7 @@ function matchesView() {
 
   return {
     title: 'Ottelut',
-    subtitle: teamFilter || state.team.name || '',
+    subtitle: activeTeamLabel(),
     actions: [{ icon: '＋', aria: 'Lisää tapahtuma', onClick: () => openMatchSheet(null) }],
     body,
   };
@@ -6893,9 +6990,10 @@ __mods['home'] = () => {
 const { h, fmtDate, daysUntil, videoInfo, timeAgo } = __req('ui');
 const {
   getState, upcomingMatches, pastMatches, isPlayed, playerName, fmtRating, scoreText,
-  activeTeam, teamMatches, matchTeams, ownTeamName,
+  activeTeam, activeTeamLabel, teamMatches, matchTeams, ownTeamName,
 } = __req('store');
 const { getFormation } = __req('formations');
+const { DEFAULT_TEAM_NAME } = __req('merge');
 const { matchEvents } = __req('timing');
 const { navigate } = __req('router');
 const { getStatus, isConnected } = __req('sync');
@@ -6910,7 +7008,12 @@ function homeView() {
   const next = upcoming[0];
   const played = teamMatches(pastMatches().filter(isPlayed));
 
-  body.append(next ? nextMatchHero(next) : noMatchCard(st));
+  // Uusi käyttäjä: kolmen askeleen aloitus ennen muuta sisältöä.
+  const setup = setupSteps(st);
+  if (setup.some((step) => !step.done)) body.append(startCard(setup));
+
+  if (next) body.append(nextMatchHero(next));
+  else if (!setup.some((step) => !step.done)) body.append(noMatchCard(st));
 
   if (played.length) {
     body.append(h('div', { class: 'section-title', text: 'Viimeisin tulos' }));
@@ -6938,7 +7041,9 @@ function homeView() {
   if (isConnected()) body.append(syncLine());
 
   return {
-    title: team || st.team.name || 'Pelikirja',
+    // Valittu joukkue otsikkoon. Kun kaikki joukkueet ovat näkyvissä, otsikko
+    // kertoo näkymän – valinta näkyy jo yläpalkin valitsimessa.
+    title: team || (matchTeams().length > 1 ? 'Ottelupäivä' : (st.team.name || 'Pelikirja')),
     subtitle: `Kausi ${st.team.season || ''}`.trim(),
     actions: [{ icon: icon('settings', 21), aria: 'Asetukset', onClick: () => navigate('#/asetukset') }],
     body,
@@ -7012,14 +7117,49 @@ function miniPitch(lineup, formation) {
   return pitch;
 }
 
+/* ---------- Aloitus ---------- */
+
+/** Kolme askelta, joiden jälkeen sovellusta voi käyttää ottelussa. */
+function setupSteps(st) {
+  return [
+    { label: 'Nimeä joukkue', hint: 'Joukkueen nimi ja kausi asetuksissa',
+      done: Boolean((st.team.name || '').trim()) && st.team.name !== DEFAULT_TEAM_NAME,
+      go: () => navigate('#/asetukset') },
+    { label: 'Lisää pelaajat', hint: st.players.length ? `${st.players.length} pelaajaa` : 'Nimi ja pelinumero riittävät',
+      done: st.players.length > 0, go: () => navigate('#/pelaajat') },
+    { label: 'Lisää ensimmäinen tapahtuma', hint: 'Ottelu, turnaus tai harjoitus',
+      done: st.matches.length > 0, go: () => openMatchSheet(null) },
+  ];
+}
+
+function startCard(steps) {
+  const done = steps.filter((s) => s.done).length;
+  const card = h('div', { class: 'card stack start-card' },
+    h('div', { class: 'row between' },
+      h('div', null,
+        h('div', { class: 'eyebrow', text: 'Tervetuloa' }),
+        h('h2', { class: 'start-title', text: 'Aloita näin' })),
+      h('span', { class: 'badge tnum', text: `${done}/${steps.length}` })));
+  for (const step of steps) {
+    card.append(h('button', {
+      class: `list-item start-step${step.done ? ' done' : ''}`,
+      onclick: step.go,
+    },
+      h('span', { class: 'start-mark', text: step.done ? '✓' : '' }),
+      h('span', { class: 'grow' },
+        h('div', { class: 'bold', text: step.label }),
+        h('div', { class: 'tiny muted', text: step.hint })),
+      h('span', { class: 'muted', text: step.done ? '' : '›' })));
+  }
+  return card;
+}
+
 function noMatchCard(st) {
   return h('div', { class: 'hero center' },
     h('div', { class: 'eyebrow', text: 'Ottelupäivä' }),
     h('h2', { class: 'opponent', style: 'margin-top:10px', text: 'Ei tulevia otteluita' }),
     h('p', { class: 'small muted', style: 'margin:8px 0 18px' },
-      st.players.length
-        ? 'Lisää seuraava ottelu, niin näet sen tässä lähtölaskennan kanssa.'
-        : 'Aloita lisäämällä joukkueen pelaajat ja ensimmäinen ottelu.'),
+      'Lisää seuraava ottelu, niin näet sen tässä lähtölaskennan kanssa.'),
     h('button', { class: 'btn primary', onclick: () => openMatchSheet(null) }, '＋ Lisää tapahtuma'));
 }
 
@@ -7398,16 +7538,23 @@ function resultTab(m) {
     result: { ...r, [key]: Math.max(0, (r[key] || 0) + delta) },
   });
 
-  const counter = (label, key) => h('div', { class: 'card center', style: 'flex:1' },
-    h('div', { class: 'tiny muted bold ellip', text: label }),
-    h('div', { class: 'row', style: 'justify-content:center;gap:14px;margin-top:6px' },
-      h('button', { class: 'iconbtn', onclick: () => setScore(key, -1) }, '−'),
-      h('span', { style: 'font-size:32px;font-weight:800;min-width:38px;font-variant-numeric:tabular-nums', text: String(r[key] || 0) }),
-      h('button', { class: 'iconbtn', onclick: () => setScore(key, 1) }, '＋')));
+  // Tulostaulu: nimi, maalimäärä ja säätöpainikkeet allekkain, jotta molemmat
+  // puolet mahtuvat myös kapeimmalle puhelimelle ilman leikkautumista.
+  // Ruudukon sarakkeet: koti, väliviiva, vieras. Nimet, luvut ja painikkeet ovat
+  // omilla riveillään, joten puolet pysyvät kohdakkain ja mahtuvat kapeallekin näytölle.
+  const counter = (label, key, own, side) => [
+    h('div', { class: `tiny bold scoreside-name${own ? ' accent' : ' muted'}`,
+      style: `grid-area:nimi${side}`, text: label }),
+    h('div', { class: 'scoreside-value tnum', style: `grid-area:luku${side}`, text: String(r[key] || 0) }),
+    h('div', { class: 'scoreside-steps', style: `grid-area:nappi${side}` },
+      h('button', { class: 'iconbtn', 'aria-label': `${label}: vähennä maali`, onclick: () => setScore(key, -1) }, '−'),
+      h('button', { class: 'iconbtn', 'aria-label': `${label}: lisää maali`, onclick: () => setScore(key, 1) }, '＋')),
+  ];
 
-  wrap.append(h('div', { class: 'row', style: 'gap:10px;align-items:stretch' },
-    counter(m.home ? ownTeamName(m) : (m.opponent || 'Vastustaja'), m.home ? 'gf' : 'ga'),
-    counter(m.home ? (m.opponent || 'Vastustaja') : ownTeamName(m), m.home ? 'ga' : 'gf')));
+  wrap.append(h('div', { class: 'card scorebox' },
+    counter(m.home ? ownTeamName(m) : (m.opponent || 'Vastustaja'), m.home ? 'gf' : 'ga', m.home, 1),
+    h('div', { class: 'scorebox-dash', text: '–' }),
+    counter(m.home ? (m.opponent || 'Vastustaja') : ownTeamName(m), m.home ? 'ga' : 'gf', !m.home, 2)));
 
   const outcome = r.gf > r.ga ? ['win', 'Voitto'] : r.gf === r.ga ? ['draw', 'Tasapeli'] : ['loss', 'Tappio'];
   wrap.append(h('div', { class: 'center' }, h('span', { class: `badge ${outcome[0]}`, text: outcome[1] })));
@@ -7681,7 +7828,7 @@ __mods['stats'] = () => {
 const { h } = __req('ui');
 const { icon } = __req('icons');
 const {
-  getState, sortedPlayers, isPlayed, averageRating, fmtRating, activeTeam, teamMatches,
+  getState, sortedPlayers, isPlayed, averageRating, fmtRating, activeTeam, activeTeamLabel, teamMatches,
 } = __req('store');
 const { seasonPlayingTime } = __req('tracking');
 const { matchEvents } = __req('timing');
@@ -7782,7 +7929,7 @@ function statsView() {
   }
 
   const season = `Kausi ${st.team.season || ''}`.trim();
-  return { title: 'Tilastot', subtitle: team ? `${team} · ${season}` : season, body };
+  return { title: 'Tilastot', subtitle: [activeTeamLabel(), season].filter(Boolean).join(' · '), body };
 }
 
 return { statsView };

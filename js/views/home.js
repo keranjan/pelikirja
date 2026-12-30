@@ -2,9 +2,10 @@
 import { h, fmtDate, daysUntil, videoInfo, timeAgo } from '../ui.js';
 import {
   getState, upcomingMatches, pastMatches, isPlayed, playerName, fmtRating, scoreText,
-  activeTeam, teamMatches, matchTeams, ownTeamName,
+  activeTeam, activeTeamLabel, teamMatches, matchTeams, ownTeamName,
 } from '../store.js';
 import { getFormation } from '../formations.js';
+import { DEFAULT_TEAM_NAME } from '../merge.js';
 import { matchEvents } from '../timing.js';
 import { navigate } from '../router.js';
 import { getStatus, isConnected } from '../sync.js';
@@ -20,7 +21,12 @@ export function homeView() {
   const next = upcoming[0];
   const played = teamMatches(pastMatches().filter(isPlayed));
 
-  body.append(next ? nextMatchHero(next) : noMatchCard(st));
+  // Uusi käyttäjä: kolmen askeleen aloitus ennen muuta sisältöä.
+  const setup = setupSteps(st);
+  if (setup.some((step) => !step.done)) body.append(startCard(setup));
+
+  if (next) body.append(nextMatchHero(next));
+  else if (!setup.some((step) => !step.done)) body.append(noMatchCard(st));
 
   if (played.length) {
     body.append(h('div', { class: 'section-title', text: 'Viimeisin tulos' }));
@@ -48,7 +54,9 @@ export function homeView() {
   if (isConnected()) body.append(syncLine());
 
   return {
-    title: team || st.team.name || 'Pelikirja',
+    // Valittu joukkue otsikkoon. Kun kaikki joukkueet ovat näkyvissä, otsikko
+    // kertoo näkymän – valinta näkyy jo yläpalkin valitsimessa.
+    title: team || (matchTeams().length > 1 ? 'Ottelupäivä' : (st.team.name || 'Pelikirja')),
     subtitle: `Kausi ${st.team.season || ''}`.trim(),
     actions: [{ icon: icon('settings', 21), aria: 'Asetukset', onClick: () => navigate('#/asetukset') }],
     body,
@@ -122,14 +130,49 @@ function miniPitch(lineup, formation) {
   return pitch;
 }
 
+/* ---------- Aloitus ---------- */
+
+/** Kolme askelta, joiden jälkeen sovellusta voi käyttää ottelussa. */
+function setupSteps(st) {
+  return [
+    { label: 'Nimeä joukkue', hint: 'Joukkueen nimi ja kausi asetuksissa',
+      done: Boolean((st.team.name || '').trim()) && st.team.name !== DEFAULT_TEAM_NAME,
+      go: () => navigate('#/asetukset') },
+    { label: 'Lisää pelaajat', hint: st.players.length ? `${st.players.length} pelaajaa` : 'Nimi ja pelinumero riittävät',
+      done: st.players.length > 0, go: () => navigate('#/pelaajat') },
+    { label: 'Lisää ensimmäinen tapahtuma', hint: 'Ottelu, turnaus tai harjoitus',
+      done: st.matches.length > 0, go: () => openMatchSheet(null) },
+  ];
+}
+
+function startCard(steps) {
+  const done = steps.filter((s) => s.done).length;
+  const card = h('div', { class: 'card stack start-card' },
+    h('div', { class: 'row between' },
+      h('div', null,
+        h('div', { class: 'eyebrow', text: 'Tervetuloa' }),
+        h('h2', { class: 'start-title', text: 'Aloita näin' })),
+      h('span', { class: 'badge tnum', text: `${done}/${steps.length}` })));
+  for (const step of steps) {
+    card.append(h('button', {
+      class: `list-item start-step${step.done ? ' done' : ''}`,
+      onclick: step.go,
+    },
+      h('span', { class: 'start-mark', text: step.done ? '✓' : '' }),
+      h('span', { class: 'grow' },
+        h('div', { class: 'bold', text: step.label }),
+        h('div', { class: 'tiny muted', text: step.hint })),
+      h('span', { class: 'muted', text: step.done ? '' : '›' })));
+  }
+  return card;
+}
+
 function noMatchCard(st) {
   return h('div', { class: 'hero center' },
     h('div', { class: 'eyebrow', text: 'Ottelupäivä' }),
     h('h2', { class: 'opponent', style: 'margin-top:10px', text: 'Ei tulevia otteluita' }),
     h('p', { class: 'small muted', style: 'margin:8px 0 18px' },
-      st.players.length
-        ? 'Lisää seuraava ottelu, niin näet sen tässä lähtölaskennan kanssa.'
-        : 'Aloita lisäämällä joukkueen pelaajat ja ensimmäinen ottelu.'),
+      'Lisää seuraava ottelu, niin näet sen tässä lähtölaskennan kanssa.'),
     h('button', { class: 'btn primary', onclick: () => openMatchSheet(null) }, '＋ Lisää tapahtuma'));
 }
 

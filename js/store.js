@@ -500,6 +500,16 @@ export function setActiveTeam(name) {
 }
 
 /** Rajaa ottelut valittuun joukkueeseen. */
+/**
+ * Otsikoissa käytettävä nimi: valittu joukkue, "Kaikki joukkueet" kun valintaa
+ * ei ole ja joukkueita on useampi, muuten asetusten joukkuenimi.
+ */
+export function activeTeamLabel() {
+  const team = activeTeam();
+  if (team) return team;
+  return matchTeams().length > 1 ? 'Kaikki joukkueet' : (state.team.name || '');
+}
+
 export function teamMatches(matches, team = activeTeam()) {
   return team ? matches.filter((m) => ownTeamName(m) === team) : matches;
 }

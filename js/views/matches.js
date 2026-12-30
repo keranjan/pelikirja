@@ -3,7 +3,7 @@ import { icon } from '../icons.js';
 import { h, sheet, toast, fmtShortDate, countdownText, videoInfo } from '../ui.js';
 import {
   getState, upcomingMatches, pastMatches, addMatch, updateMatch, matchKickoff,
-  matchTeams, activeTeam, teamMatches, ownTeamName,
+  matchTeams, activeTeam, activeTeamLabel, teamMatches, ownTeamName,
   fmtRating, scoreText, addTournament, tournamentById, sortedTournaments, tournamentGames,
 } from '../store.js';
 import { tournamentDays, record, plural } from '../tournaments.js';
@@ -55,7 +55,7 @@ export function matchesView() {
 
   return {
     title: 'Ottelut',
-    subtitle: teamFilter || state.team.name || '',
+    subtitle: activeTeamLabel(),
     actions: [{ icon: '＋', aria: 'Lisää tapahtuma', onClick: () => openMatchSheet(null) }],
     body,
   };
