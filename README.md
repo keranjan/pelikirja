@@ -180,6 +180,18 @@ kokoonpano mahtuu ruudulle ilman vierittämistä myös tabletilla.
   +6 tai −9 minuuttia
 - Ottelun päätyttyä kortti näyttää, miten peliaika lopulta jakautui
 
+**Vaihtomuistutus**
+- Valitse vaihtoväli (5, 8, 10 tai 12 min), niin sovellus muistuttaa vaihdosta
+  kellon käydessä – tai aiemmin, jos peliaika ei muuten enää tasaannu
+- Muistutus värisyttää puhelinta, antaa äänimerkin (voi kytkeä pois) ja kertoo
+  kuka ulos ja kuka sisään; kortti korostuu ja otsikoksi tulee Vaihtovuoro
+- Kun sovellus ei ole näkyvissä, muistutus tulee järjestelmäilmoituksena.
+  Lupa kysytään vasta, kun muistutus otetaan käyttöön
+- Muistutus toimii myös muilla välilehdillä, ei vain seurantanäkymässä
+- Vaihdon jälkeen väli alkaa alusta, eikä sama muistutus toistu
+- Taustalla selain hidastaa ajastimia, joten ilmoitus voi tulla enintään
+  minuutin myöhässä. Sovelluksen ollessa auki muistutus tulee sekunnilleen
+
 **Tilastot**
 - Joukkue: ottelut, voitot, tasapelit, tappiot, maalit ja pisteet
 - Pelaajat: avauskokoonpanot, vaihtopenkki, peliaikaminuutit, maalit ja syötöt

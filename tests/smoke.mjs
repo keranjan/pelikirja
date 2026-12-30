@@ -1832,6 +1832,114 @@ for (const [label, size] of [['tabletti pysty', { width: 800, height: 1280 }],
   await ctx7.close();
 }
 
+// --- Vaihtomuistutus laukeaa vaihtovälin täytyttyä ---
+{
+  const ctx8 = await browser.newContext({ viewport: { width: 390, height: 844 }, locale: 'fi-FI' });
+  const mp = await ctx8.newPage();
+  mp.on('pageerror', (e) => errors.push('vaihtomuistutus: ' + e.message));
+  await mp.goto('http://localhost:8777/index.html');
+  const seedRunning = (minutes) => {
+    const names = ['Veikko Vahti', 'Aapo Aalto', 'Bertta Broman', 'Cecilia Castrén', 'Daniel Dahl',
+      'Eemil Eskola', 'Fanni Forsman', 'Gabriel Grönroos', 'Hilla Haapala', 'Into Ikonen'];
+    const players = names.map((name, i) => ({
+      id: 'p' + i, name, number: i + 1, roles: i === 0 ? ['MV'] : ['KK'], active: true }));
+    const starters = players.slice(0, 8).map((p) => p.id);
+    localStorage.setItem('pelikirja.v1', JSON.stringify({
+      version: 1, team: { name: 'Ilves', season: '2027' }, players, staff: [], lineups: [], drills: [], tournaments: [],
+      matches: [{ id: 'm1', date: '2027-05-01', time: '12:00', opponent: 'FC Muistutus', home: true,
+        type: 'ottelu', venue: '', videoUrl: '', notes: '',
+        lineup: { formation: '8-2-3-2', slots: starters, bench: players.slice(8).map((p) => p.id),
+          positions: {}, drawings: [], staff: [] },
+        // Kello käy annetun ajan verran.
+        timing: { status: 'running', startedAt: Date.now() - minutes * 60 * 1000, elapsed: 0,
+          periods: 2, periodMinutes: 25, periodStarts: [0], plan: null,
+          events: starters.map((id, i) => ({ id: 'in' + i, at: 0, type: 'in', playerId: id })) } }],
+    }));
+  };
+  await mp.evaluate(seedRunning, 4);
+  await mp.reload();
+  await mp.waitForTimeout(500);
+  await mp.evaluate(() => { location.hash = '#/ottelu/m1'; });
+  await mp.waitForTimeout(450);
+  await mp.locator('#view .segmented.four button', { hasText: 'Seuranta' }).click();
+  await mp.waitForTimeout(500);
+
+  // Muistutus 5 minuutin välein
+  await mp.locator('#view .card.plan .btn.ghost', { hasText: 'Tavoite' }).click();
+  await mp.waitForTimeout(350);
+  await mp.locator('#overlay .chip', { hasText: '5 min' }).click();
+  await mp.locator('#overlay .btn.primary', { hasText: 'Tallenna' }).click();
+  await mp.waitForTimeout(600);
+  const saved = await mp.evaluate(() => JSON.parse(localStorage.getItem('pelikirja.v1')).matches[0].timing.plan);
+  if (saved?.remindMinutes !== 5) {
+    console.error('Muistutusväli ei tallentunut: ' + JSON.stringify(saved)); process.exit(1);
+  }
+  const waiting = await mp.locator('#view .card.plan').textContent();
+  if (!waiting.includes('Muistutus 05:00')) {
+    console.error('Muistutuksen aika ei näy kortissa: ' + waiting.replace(/\s+/g, ' ')); process.exit(1);
+  }
+  if ((await mp.locator('#view .card.plan').getAttribute('class')).includes('due')) {
+    console.error('Kortti korostui ennen muistutusaikaa'); process.exit(1);
+  }
+
+  // Kello yli vaihtovälin: muistutus laukeaa
+  await mp.evaluate(() => {
+    const st = JSON.parse(localStorage.getItem('pelikirja.v1'));
+    st.matches[0].timing.startedAt = Date.now() - 5 * 60 * 1000 - 3000;
+    localStorage.setItem('pelikirja.v1', JSON.stringify(st));
+  });
+  await mp.reload();
+  await mp.waitForTimeout(500);
+  await mp.evaluate(() => { location.hash = '#/ottelu/m1'; });
+  await mp.waitForTimeout(450);
+  await mp.locator('#view .segmented.four button', { hasText: 'Seuranta' }).click();
+  await mp.waitForTimeout(900);
+  const due = await mp.locator('#view .card.plan');
+  if (!(await due.getAttribute('class')).includes('due')) {
+    console.error('Kortti ei korostunut muistutusaikana'); process.exit(1);
+  }
+  const dueText = (await due.textContent()).replace(/\s+/g, ' ');
+  if (!dueText.includes('Vaihtovuoro') || !dueText.includes('vaihto on nyt ajankohtainen')) {
+    console.error('Muistutusta ei näy kortissa: ' + dueText); process.exit(1);
+  }
+  const toastText = await mp.locator('#toast').textContent();
+  if (!toastText.includes('Vaihtovuoro')) {
+    console.error('Muistutus ei näkynyt toastina: ' + toastText); process.exit(1);
+  }
+  await mp.screenshot({ path: `${SHOT}/20-vaihtomuistutus.png` });
+
+  // Vaihdon jälkeen muistutus siirtyy seuraavaan väliin eikä toistu heti
+  await mp.locator('#view .card.plan .btn.primary', { hasText: 'Tee vaihto' }).click();
+  await mp.waitForTimeout(800);
+  const after = (await mp.locator('#view .card.plan').textContent()).replace(/\s+/g, ' ');
+  if (after.includes('vaihto on nyt ajankohtainen') || !after.includes('Muistutus 10:0')) {
+    console.error('Muistutus ei siirtynyt vaihdon jälkeen: ' + after); process.exit(1);
+  }
+  // Muistutus toimii myös muilla välilehdillä: taustatarkkailu seuraa kelloa,
+  // vaikka seurantanäkymä ei olisi auki.
+  await mp.evaluate(() => {
+    const st = JSON.parse(localStorage.getItem('pelikirja.v1'));
+    // Vaihto tehtiin 5. minuutilla, joten 11 min kohdalla väli on taas täynnä.
+    st.matches[0].timing.startedAt = Date.now() - 11 * 60 * 1000;
+    localStorage.setItem('pelikirja.v1', JSON.stringify(st));
+  });
+  await mp.reload();
+  await mp.waitForTimeout(400);
+  await mp.evaluate(() => { location.hash = '#/ottelupaiva'; });
+  await mp.waitForTimeout(400);
+  if (await mp.locator('#view .card.plan').count()) {
+    console.error('Seurantanäkymä oli auki – taustatarkkailua ei testattu'); process.exit(1);
+  }
+  await mp.waitForFunction(() => (document.getElementById('toast')?.textContent || '').includes('Vaihtovuoro'),
+    null, { timeout: 15000 }).catch(() => {});
+  const bgToast = await mp.locator('#toast').textContent();
+  if (!bgToast.includes('Vaihtovuoro')) {
+    console.error('Muistutus ei tullut muulla välilehdellä: ' + bgToast); process.exit(1);
+  }
+  console.log('vaihtomuistutus: asetus, laukeaminen, nollaus ja taustatarkkailu toimivat');
+  await ctx8.close();
+}
+
 // --- Kadonnut valmentaja näkyy silti kokoonpanossa ---
 {
   const ctx4 = await browser.newContext({ viewport: { width: 390, height: 844 }, locale: 'fi-FI' });

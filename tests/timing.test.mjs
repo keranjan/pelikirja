@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import {
   emptyTiming, clockSeconds, playingTimes, onField, substitutions, periodOf, fmtClock,
-  clockParts, fmtExtra, fmtEventClock, periodStarts, subPlan, planSettings, currentStint,
+  clockParts, fmtExtra, fmtEventClock, periodStarts, subPlan, planSettings, currentStint, subReminder,
 } from '../js/timing.js';
 
 let checks = 0;
@@ -272,9 +272,49 @@ check('lisäaika ei kasvata jaettavaa peliaikaa', () => {
 });
 
 check('suunnitelman asetukset saavat oletukset', () => {
-  assert.deepEqual(planSettings(null), { mode: 'tasan', minMinutes: 20, gkRotates: false });
+  assert.deepEqual(planSettings(null),
+    { mode: 'tasan', minMinutes: 20, gkRotates: false, remindMinutes: 0, sound: true });
   assert.equal(planSettings({ plan: { mode: 'min' } }).mode, 'min');
   assert.equal(planSettings({ plan: { mode: 'min' } }).minMinutes, 20);
+});
+
+check('vaihtomuistutus tulee vaihtovälin mukaan', () => {
+  // Ei vielä vaihtoja: ensimmäinen muistutus 10 minuutin kohdalla.
+  const early = subReminder(subPlan(game(kickoff, 8 * 60), { squad: SQUAD, fixed: ['mv'] }), 10);
+  assert.equal(early.enabled, true);
+  assert.equal(early.at, 10 * 60);
+  assert.equal(early.due, false);
+  assert.equal(early.reason, 'vali');
+
+  const due = subReminder(subPlan(game(kickoff, 10 * 60), { squad: SQUAD, fixed: ['mv'] }), 10);
+  assert.equal(due.due, true);
+
+  // Vaihdon jälkeen väli alkaa alusta. Tavoitteena vähintään 10 min, jolloin
+  // takaraja on vasta 40:00 eikä se ehdi väliin.
+  const afterSub = game([...kickoff, ev(600, 'out', 'a'), ev(600, 'in', 'h')], 12 * 60);
+  const next = subReminder(
+    subPlan(afterSub, { squad: SQUAD, fixed: ['mv'], mode: 'min', minMinutes: 10 }), 10);
+  assert.equal(next.at, 20 * 60);
+  assert.equal(next.due, false);
+  assert.equal(next.reason, 'vali');
+});
+
+check('muistutus tulee viimeistään takarajalla', () => {
+  // Takaraja on 15:00, joten 30 minuutin väli ei saa viivästyttää muistutusta.
+  const plan = subPlan(game(kickoff, 14 * 60), { squad: SQUAD, fixed: ['mv'] });
+  const rem = subReminder(plan, 30);
+  assert.equal(rem.at, 15 * 60);
+  assert.equal(rem.reason, 'takaraja');
+  assert.equal(rem.due, false);
+  assert.equal(subReminder(subPlan(game(kickoff, 15 * 60), { squad: SQUAD, fixed: ['mv'] }), 30).due, true);
+});
+
+check('ilman vaihtotarvetta ei muistuteta', () => {
+  const plan = subPlan(game(kickoff, 0), { squad: SQUAD, fixed: ['mv'] });
+  assert.equal(plan.suggestion, null);
+  assert.equal(subReminder(plan, 10).due, false);
+  // Nollaväli tarkoittaa, ettei muistutusta käytetä lainkaan.
+  assert.equal(subReminder(subPlan(game(kickoff, 20 * 60), { squad: SQUAD }), 0).enabled, false);
 });
 
 console.log(`OK – peliajan laskenta (${checks} tarkistusta)`);

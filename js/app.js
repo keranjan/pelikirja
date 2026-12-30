@@ -12,6 +12,7 @@ import { tournamentView } from './views/tournaments.js';
 import { playersView } from './views/players.js';
 import { statsView } from './views/stats.js';
 import { settingsView } from './views/settings.js';
+import { startSwapWatch } from './views/tracking.js';
 import { navigate } from './router.js';
 import { startAutoSync } from './sync.js';
 
@@ -134,6 +135,8 @@ document.addEventListener('touchstart', () => {}, { passive: true });
 
 setRenderer(render);
 startAutoSync();
+// Vaihtomuistutus seuraa käynnissä olevaa ottelua myös muilla välilehdillä.
+startSwapWatch();
 window.addEventListener('hashchange', render);
 subscribe(() => render());
 

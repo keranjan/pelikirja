@@ -461,6 +461,12 @@ a.btn { text-decoration: none; }
 /* ---------- Vaihtosuunnitelma ---------- */
 
 .card.plan { border-color: var(--accent-line); }
+/* Vaihtovuoro: kortti korostuu, kun muistutus laukeaa. */
+.card.plan.due {
+  border-color: var(--amber-line);
+  background: linear-gradient(var(--amber-soft), var(--amber-soft)), var(--surface);
+}
+.card.plan.due .eyebrow { color: var(--amber); }
 /* Ulos ja sisään -merkinnät ehdotuksessa. */
 .tag {
   flex: none; padding: 3px 8px; border-radius: 999px;

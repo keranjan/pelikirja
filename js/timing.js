@@ -232,7 +232,13 @@ export function currentStint(timing, playerId, at = clockSeconds(timing)) {
   return { onField, since, seconds: Math.max(0, Math.round(at - since)) };
 }
 
-export const DEFAULT_PLAN = { mode: 'tasan', minMinutes: 20, gkRotates: false };
+export const DEFAULT_PLAN = {
+  mode: 'tasan',
+  minMinutes: 20,
+  gkRotates: false,
+  remindMinutes: 0,   // 0 = ei vaihtomuistutusta
+  sound: true,
+};
 
 /** Ottelun vaihtosuunnitelman asetukset oletuksineen. */
 export const planSettings = (timing) => ({ ...DEFAULT_PLAN, ...(timing?.plan || {}) });
@@ -339,5 +345,31 @@ export function subPlan(timing, {
     gap,
     sinceLastSub: lastSub === null ? null : Math.max(0, Math.round(at - lastSub)),
     by,
+  };
+}
+
+/**
+ * Vaihtomuistutus: milloin seuraava muistutus annetaan ja onko sen aika.
+ * Muistutus tulee joko valitun vaihtovälin täytyttyä tai viimeistään silloin,
+ * kun peliaika ei enää tasaannu ilman vaihtoa.
+ *
+ * @param {object} plan subPlan():n tulos
+ * @param {number} remindMinutes vaihtoväli minuutteina, 0 = pois käytöstä
+ */
+export function subReminder(plan, remindMinutes = 0) {
+  const interval = Math.max(0, Math.round(remindMinutes * 60));
+  if (!interval || !plan?.suggestion) {
+    return { enabled: interval > 0, due: false, at: null, reason: null };
+  }
+  // Edellisen vaihdon hetki: ilman vaihtoja lasketaan ottelun alusta.
+  const lastSub = plan.sinceLastSub === null ? 0 : plan.elapsed - plan.sinceLastSub;
+  const byInterval = lastSub + interval;
+  const byDeadline = plan.deadline === null ? Infinity : plan.deadline;
+  const at = Math.min(byInterval, byDeadline);
+  return {
+    enabled: true,
+    due: plan.elapsed >= at,
+    at: Number.isFinite(at) ? at : null,
+    reason: byDeadline < byInterval ? 'takaraja' : 'vali',
   };
 }

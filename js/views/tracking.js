@@ -9,7 +9,7 @@ import {
 import {
   clockSeconds, playingTimes, onField, substitutions, totalSeconds, clockParts,
   matchEvents, goalsFrom, CARDS, fmtClock, fmtMinutes, fmtExtra, fmtEventClock,
-  subPlan, planSettings,
+  subPlan, planSettings, subReminder,
 } from '../timing.js';
 import { getFormation } from '../formations.js';
 
@@ -214,6 +214,17 @@ function paceText(entry) {
   return minutes > 0 ? `+${minutes}` : `\u2212${Math.abs(minutes)}`;
 }
 
+/** Rivi muistutuksesta: milloin seuraava tulee tai että se on nyt. */
+function remindText(plan, settings) {
+  const rem = subReminder(plan, settings.remindMinutes);
+  if (!rem.enabled) return '';
+  if (!rem.at) return `Muistutus ${settings.remindMinutes} min välein`;
+  if (rem.due) return 'Muistutus: vaihto on nyt ajankohtainen';
+  return rem.reason === 'takaraja'
+    ? `Muistutus takarajalla ${fmtClock(rem.at)}`
+    : `Muistutus ${fmtClock(rem.at)} (${settings.remindMinutes} min välein)`;
+}
+
 const planTargetText = (plan, settings) => (settings.mode === 'min'
   ? `Tavoite vähintään ${Math.round(plan.target / 60)} min / pelaaja`
   : `Tavoite ${Math.round(plan.target / 60)} min / pelaaja`);
@@ -235,6 +246,97 @@ function planStatusText(plan) {
     parts.push(plan.sinceLastSub < 60 ? 'edellinen vaihto juuri nyt' : `edellisestä vaihdosta ${fmtClock(plan.sinceLastSub)}`);
   }
   return parts.join(' · ');
+}
+
+/* ---------- Vaihtomuistutus ---------- */
+
+// Muistutus annetaan kerran per muistutushetki, vaikka näkymä piirtyisi uudelleen.
+let alerted = { matchId: null, at: null };
+let audio = null;
+
+/** Lyhyt äänimerkki ilman ääniteistä: pieni siniaalto riittää kentän laidalla. */
+function beep() {
+  try {
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    if (!Ctx) return;
+    audio = audio || new Ctx();
+    if (audio.state === 'suspended') audio.resume();
+    const now = audio.currentTime;
+    for (const [i, freq] of [880, 1320].entries()) {
+      const osc = audio.createOscillator();
+      const gain = audio.createGain();
+      osc.type = 'sine';
+      osc.frequency.value = freq;
+      const start = now + i * 0.22;
+      gain.gain.setValueAtTime(0.0001, start);
+      gain.gain.exponentialRampToValueAtTime(0.3, start + 0.01);
+      gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.18);
+      osc.connect(gain).connect(audio.destination);
+      osc.start(start);
+      osc.stop(start + 0.2);
+    }
+  } catch { /* ääni ei ole välttämätön */ }
+}
+
+/** Ääni valmistellaan käyttäjän napautuksesta, muuten selain estää sen. */
+export function primeSound() {
+  try {
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    if (Ctx) { audio = audio || new Ctx(); audio.resume?.(); }
+  } catch { /* ei väliä */ }
+}
+
+/** Ilmoituslupa kysytään vasta, kun valmentaja ottaa muistutuksen käyttöön. */
+function askNotifyPermission() {
+  try {
+    if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission();
+  } catch { /* lupa ei ole välttämätön */ }
+}
+
+/** Järjestelmäilmoitus, kun sovellus ei ole näkyvissä. */
+async function notifySwap(title, body) {
+  try {
+    if (!('Notification' in window) || Notification.permission !== 'granted') return;
+    const reg = await navigator.serviceWorker?.ready?.catch(() => null);
+    const options = { body, tag: 'pelikirja-vaihto', renotify: true, icon: './icons/icon-192.png' };
+    if (reg?.showNotification) await reg.showNotification(title, options);
+    else new Notification(title, options);
+  } catch { /* ilmoitus on lisä, ei edellytys */ }
+}
+
+/**
+ * Vaihtomuistutus toimii myös muilla välilehdillä: käynnissä olevat ottelut
+ * tarkistetaan taustalla, jotta muistutus ei jää kiinni auki olevasta näkymästä.
+ */
+export function startSwapWatch(seconds = 5) {
+  setInterval(() => {
+    for (const m of getState().matches) {
+      if (m.timing?.status !== 'running' || !m.lineup) continue;
+      const settings = planSettings(m.timing);
+      if (!settings.remindMinutes) continue;
+      const squad = [...m.lineup.slots.filter(Boolean), ...m.lineup.bench];
+      if (squad.length < 2) continue;
+      const gkId = settings.gkRotates ? null : goalkeeperId(m);
+      const plan = subPlan(m.timing, {
+        squad, fixed: gkId ? [gkId] : [], mode: settings.mode, minMinutes: settings.minMinutes,
+      });
+      alertSwap(m, plan, subReminder(plan, settings.remindMinutes), settings);
+    }
+  }, seconds * 1000);
+}
+
+/** Muistutus kerran per hetki: värinä, ääni ja ilmoitus tai toast. */
+function alertSwap(match, plan, rem, settings) {
+  if (!rem.due || !plan.suggestion) return;
+  if (alerted.matchId === match.id && alerted.at === rem.at) return;
+  alerted = { matchId: match.id, at: rem.at };
+  const out = playerById(plan.suggestion.outId)?.name || 'pelaaja';
+  const into = playerById(plan.suggestion.inId)?.name || 'pelaaja';
+  const body = `${out} ulos, ${into} sisään`;
+  try { navigator.vibrate?.([180, 90, 180]); } catch { /* ei tuettu */ }
+  if (settings.sound) beep();
+  if (document.hidden) notifySwap('Vaihtovuoro', body);
+  else toast(`Vaihtovuoro: ${body}`);
 }
 
 /**
@@ -264,17 +366,30 @@ function planBox(match, plan, planAt, commit, settings) {
 
   const targetEl = h('div', { class: 'tiny muted', text: planTargetText(plan, settings) });
   const statusEl = h('div', { class: 'tiny muted', text: planStatusText(plan) });
+  const remindEl = h('div', { class: 'tiny muted', text: remindText(plan, settings) });
   const body = h('div', { class: 'stack', style: 'gap:8px' });
 
+  const titleEl = h('span', { class: 'eyebrow', text: 'Vaihtosuunnitelma' });
   const el = h('div', { class: 'card stack plan', style: 'gap:10px' },
     h('div', { class: 'row between' },
-      h('span', { class: 'eyebrow', text: 'Vaihtosuunnitelma' }),
+      titleEl,
       h('button', { class: 'btn sm ghost', onclick: () => openPlanSheet(match, commit, settings) }, 'Tavoite')),
     targetEl,
     body,
-    statusEl);
+    statusEl,
+    remindEl);
+
+  // Muistutuksen tila: kortti korostuu ja otsikko muuttuu, kun vaihto on ajankohtainen.
+  const showReminder = (p) => {
+    const rem = subReminder(p, settings.remindMinutes);
+    el.classList.toggle('due', rem.due);
+    titleEl.textContent = rem.due ? 'Vaihtovuoro' : 'Vaihtosuunnitelma';
+    remindEl.textContent = remindText(p, settings);
+    alertSwap(match, p, rem, settings);
+  };
 
   let shown = null;              // nyt näytetty ehdotus
+
   const sideRow = (entry, label, cls) => {
     const p = playerById(entry.id);
     return h('div', { class: 'row' },
@@ -307,12 +422,14 @@ function planBox(match, plan, planAt, commit, settings) {
         }, 'Ohita')));
   };
   draw(plan);
+  showReminder(plan);
 
   return {
     el,
     update(p) {
       targetEl.textContent = planTargetText(p, settings);
       statusEl.textContent = planStatusText(p);
+      showReminder(p);
       const next = pick(p);
       // Rivit piirretään uudelleen vain, kun ehdotus vaihtuu – muuten
       // napautus osuisi juuri vaihtuneeseen painikkeeseen.
@@ -343,6 +460,29 @@ function openPlanSheet(match, commit, settings) {
     const gkBtn = h('button', { class: `chip${gkRotates ? ' on' : ''}`, type: 'button' }, 'Maalivahti kiertää');
     gkBtn.onclick = () => { gkRotates = !gkRotates; gkBtn.classList.toggle('on', gkRotates); };
 
+    // Vaihtomuistutus: kuinka usein sovellus muistuttaa vaihdosta.
+    let remindMinutes = settings.remindMinutes;
+    const remindChips = h('div', { class: 'chips' });
+    const chip = (value, label) => {
+      const b = h('button', { class: `chip${remindMinutes === value ? ' on' : ''}`, type: 'button' }, label);
+      b.onclick = () => {
+        remindMinutes = value;
+        [...remindChips.children].forEach((x) => x.classList.remove('on'));
+        b.classList.add('on');
+        soundBtn.style.display = value ? '' : 'none';
+        // Ääni ja ilmoitukset vaativat käyttäjän napautuksen: valmistellaan tässä.
+        if (value) { primeSound(); askNotifyPermission(); }
+      };
+      return b;
+    };
+    let sound = settings.sound;
+    const soundBtn = h('button', {
+      class: `chip${sound ? ' on' : ''}`, type: 'button',
+      style: remindMinutes ? '' : 'display:none',
+    }, 'Äänimerkki');
+    soundBtn.onclick = () => { sound = !sound; soundBtn.classList.toggle('on', sound); if (sound) primeSound(); };
+    add(remindChips, chip(0, 'Ei muistutusta'), chip(5, '5 min'), chip(8, '8 min'), chip(10, '10 min'), chip(12, '12 min'));
+
     add(body,
       h('p', { class: 'tiny muted', style: 'margin:0 0 10px' },
         'Tasan jakaa peliajan kaikkien kesken. Vähintään varmistaa, että jokainen saa oman minuuttimääränsä.'),
@@ -351,11 +491,15 @@ function openPlanSheet(match, commit, settings) {
       h('p', { class: 'tiny muted', style: 'margin:12px 0 6px' },
         'Maalivahdin peliaika ei oletuksena kuulu kenttäpelaajien jakoon.'),
       gkBtn,
+      h('p', { class: 'tiny muted', style: 'margin:16px 0 6px' },
+        'Vaihtomuistutus värisyttää puhelinta ja ilmoittaa vaihdosta, kun ottelukello käy.'),
+      remindChips,
+      soundBtn,
       h('button', {
         class: 'btn primary', style: 'margin-top:16px',
         onclick: () => {
           const minMinutes = Math.max(1, Number(minI.value) || settings.minMinutes);
-          commit((m) => { ensureTiming(m).plan = { mode, minMinutes, gkRotates }; });
+          commit((m) => { ensureTiming(m).plan = { mode, minMinutes, gkRotates, remindMinutes, sound }; });
           close();
           toast('Tavoite tallennettu');
         },
