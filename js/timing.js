@@ -213,3 +213,131 @@ export function fmtEventClock(at, timing) {
   if (!p.extra) return fmtClock(p.shown);
   return `${Math.round(p.shown / 60)}+${Math.floor(p.extra / 60)}:${String(Math.round(p.extra) % 60).padStart(2, '0')}`;
 }
+
+/* ---------- Vaihtosuunnittelu ---------- */
+
+/**
+ * Kuinka kauan pelaaja on ollut nykyisessä tilassaan: kentällä yhtäjaksoisesti
+ * tai penkillä viime vaihdosta. Ottelun alusta penkillä ollut saa koko ajan.
+ */
+export function currentStint(timing, playerId, at = clockSeconds(timing)) {
+  let onField = false;
+  let since = 0;
+  for (const e of ordered(timing?.events)) {
+    if (e.at > at) break;
+    if (e.playerId !== playerId) continue;
+    if (e.type === 'in') { onField = true; since = e.at; }
+    else if (e.type === 'out') { onField = false; since = e.at; }
+  }
+  return { onField, since, seconds: Math.max(0, Math.round(at - since)) };
+}
+
+export const DEFAULT_PLAN = { mode: 'tasan', minMinutes: 20, gkRotates: false };
+
+/** Ottelun vaihtosuunnitelman asetukset oletuksineen. */
+export const planSettings = (timing) => ({ ...DEFAULT_PLAN, ...(timing?.plan || {}) });
+
+/**
+ * Vaihtosuunnitelma: paljonko kullekin ryhmän pelaajalle kuuluu peliaikaa,
+ * kuka on jäljessä ja mikä vaihto tasaisi tilannetta eniten.
+ *
+ * Laskenta on puhdasta, jotta sen voi testata ilman selainta. Kaikki ajat ovat
+ * sekunteja. Jakson yli menevä lisäaika ei kasvata jaettavaa peliaikaa.
+ *
+ * @param {object} timing
+ * @param {object} opts
+ * @param {string[]} opts.squad       ottelun ryhmä: kentällä olevat ja vaihtopenkki
+ * @param {string[]} [opts.fixed]     pelaajat, jotka eivät kierrä (esim. maalivahti)
+ * @param {number}  [opts.at]         ottelukellon hetki
+ * @param {string}  [opts.mode]       'tasan' = sama aika kaikille, 'min' = vähintään minMinutes
+ * @param {number}  [opts.minMinutes] tavoiteminuutit, kun mode on 'min'
+ */
+export function subPlan(timing, {
+  squad = [], fixed = [], at = clockSeconds(timing),
+  mode = DEFAULT_PLAN.mode, minMinutes = DEFAULT_PLAN.minMinutes,
+} = {}) {
+  const total = totalSeconds(timing);
+  // Lisäaika ei kasvata jaettavaa peliaikaa: suunnitelma tehdään ottelun pituudelle.
+  const elapsed = Math.min(Math.max(0, Math.round(at)), total);
+  const remaining = Math.max(0, total - elapsed);
+  const times = playingTimes(timing, at);
+  const field = onField(timing, at);
+
+  const inSquad = (id) => squad.includes(id);
+  // Pelaaja ei kierrä vain, jos hän on kentällä: penkille jäänyt maalivahti
+  // osallistuu kiertoon kuten muutkin.
+  const fixedSet = new Set(fixed.filter((id) => inSquad(id) && field.has(id)));
+  const pool = squad.filter((id) => !fixedSet.has(id));
+  const onPitch = squad.filter((id) => field.has(id));
+  // Kiertoon jäävät kenttäpaikat.
+  const slots = Math.max(0, onPitch.length - fixedSet.size);
+
+  // Tavoiteaika kierrossa olevalle pelaajalle koko ottelussa.
+  const even = pool.length ? (total * slots) / pool.length : 0;
+  const target = mode === 'min' ? Math.min(total, Math.max(0, minMinutes) * 60) : even;
+  // Missä pelaajan pitäisi juuri nyt olla, jos peliaika kertyy tasaisesti.
+  const paceTarget = total ? (target * elapsed) / total : 0;
+
+  const players = squad.map((id) => {
+    const played = times.get(id) || 0;
+    const rotates = !fixedSet.has(id);
+    return {
+      id,
+      played,
+      onField: field.has(id),
+      fixed: !rotates,
+      // Kuinka kauan pelaaja on ollut yhtäjaksoisesti kentällä tai penkillä.
+      stint: currentStint(timing, id, at).seconds,
+      // Kuinka paljon peliaikaa vielä puuttuu tavoitteesta.
+      needed: rotates ? Math.max(0, Math.round(target - played)) : 0,
+      // Ero siihen, missä pelaajan pitäisi juuri nyt olla. Negatiivinen = jäljessä.
+      pace: rotates ? Math.round(played - paceTarget) : 0,
+    };
+  });
+
+  const by = (id) => players.find((p) => p.id === id);
+  // Tasatilanteessa vaihdetaan se, joka on ollut pisimpään yhtäjaksoisesti
+  // kentällä, ja sisään se, joka on odottanut penkillä pisimpään.
+  const outs = players.filter((p) => p.onField && !p.fixed)
+    .sort((a, b) => a.needed - b.needed || b.stint - a.stint || b.played - a.played);
+  const ins = players.filter((p) => !p.onField)
+    .sort((a, b) => b.needed - a.needed || b.stint - a.stint || a.played - b.played);
+
+  // Ehdotukset paremmuusjärjestyksessä: eniten jäljessä oleva tilalle sille,
+  // jolla on eniten peliaikaa. Hyöty on se, kuinka paljon ero kaventuu.
+  const suggestions = [];
+  for (const i of ins) {
+    for (const o of outs) {
+      const gain = Math.round(i.needed - o.needed);
+      if (gain > 60) suggestions.push({ outId: o.id, inId: i.id, gain });
+    }
+  }
+  suggestions.sort((a, b) => b.gain - a.gain);
+
+  // Viimeinen hetki, jolloin eniten jäljessä oleva ehtii vielä tavoitteeseensa.
+  const maxNeeded = ins.length ? Math.max(...ins.map((p) => p.needed)) : 0;
+  const deadline = maxNeeded > 0 ? total - maxNeeded : null;
+
+  // Ero ryhmän sisällä, jos vaihtoja ei enää tehtäisi.
+  const ends = players.filter((p) => !p.fixed).map((p) => p.played + (p.onField ? remaining : 0));
+  const gap = ends.length ? Math.round(Math.max(...ends) - Math.min(...ends)) : 0;
+
+  const subs = substitutions(timing).filter((s) => s.at <= at);
+  const lastSub = subs.length ? Math.max(...subs.map((s) => s.at)) : null;
+
+  return {
+    total, elapsed, remaining, slots, pool: pool.length,
+    target: Math.round(target),
+    players,
+    suggestions,
+    suggestion: suggestions[0] || null,
+    deadline,
+    // Ehtiikö eniten jäljessä oleva vielä tavoitteeseensa?
+    reachable: maxNeeded <= remaining,
+    // Paljonko tavoitteesta jää vajaaksi, vaikka pelaaja olisi loppuajan kentällä.
+    shortfall: Math.max(0, Math.round(maxNeeded - remaining)),
+    gap,
+    sinceLastSub: lastSub === null ? null : Math.max(0, Math.round(at - lastSub)),
+    by,
+  };
+}

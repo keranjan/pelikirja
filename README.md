@@ -164,6 +164,22 @@ kokoonpano mahtuu ruudulle ilman vierittämistä myös tabletilla.
 - Vaihdon minuuttia voi korjata jälkikäteen tai vaihdon voi poistaa
 - Jaksojen määrä ja pituus asetetaan ottelukohtaisesti
 
+**Vaihtosuunnittelija**
+- Seuranta-välilehti laskee, paljonko peliaikaa kullekin kuuluu, ja ehdottaa
+  seuraavaa vaihtoa: kuka ulos ja kuka tilalle
+- Tavoite on joko *tasan kaikille* (ottelun peliaika jaettuna kiertävien
+  pelaajien kesken) tai *vähintään* valmentajan asettama minuuttimäärä
+- Maalivahti ei oletuksena kierrä, joten hänen aikansa ei vääristä muiden
+  tavoitetta. Asetuksista maalivahdin voi ottaa kiertoon mukaan
+- Ehdotuksen voi ohittaa, jolloin tilalle tulee seuraavaksi paras vaihto
+- Tasatilanteessa vaihdetaan se, joka on ollut pisimpään yhtäjaksoisesti
+  kentällä, ja sisään tulee pisimpään penkillä odottanut
+- Kortti kertoo, mihin mennessä vaihto on tehtävä, jotta tavoite vielä ehtii –
+  ja jos ei enää ehdi, paljonko jää vajaaksi
+- Jokaisen pelaajan rivillä näkyy peliajan alla ero tasaiseen tahtiin, esim.
+  +6 tai −9 minuuttia
+- Ottelun päätyttyä kortti näyttää, miten peliaika lopulta jakautui
+
 **Tilastot**
 - Joukkue: ottelut, voitot, tasapelit, tappiot, maalit ja pisteet
 - Pelaajat: avauskokoonpanot, vaihtopenkki, peliaikaminuutit, maalit ja syötöt

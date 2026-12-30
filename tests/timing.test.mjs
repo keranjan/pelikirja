@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import {
   emptyTiming, clockSeconds, playingTimes, onField, substitutions, periodOf, fmtClock,
-  clockParts, fmtExtra, fmtEventClock, periodStarts,
+  clockParts, fmtExtra, fmtEventClock, periodStarts, subPlan, planSettings, currentStint,
 } from '../js/timing.js';
 
 let checks = 0;
@@ -154,6 +154,127 @@ check('vanha ottelu ilman jaksotietoa näkyy entisellään', () => {
 check('lisäaika muotoillaan minuutteina ja sekunteina', () => {
   assert.equal(fmtExtra(0), '+0:00');
   assert.equal(fmtExtra(131), '+2:11');
+});
+
+
+/* ---------- Vaihtosuunnittelu ---------- */
+
+// Ottelu: 2 x 25 min, kentällä 8 (maalivahti + 7 kiertävää), ryhmässä 11.
+const SQUAD = ['mv', 'a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j'];
+const START = ['mv', 'a', 'b', 'c', 'd', 'e', 'f', 'g'];
+const game = (events, elapsed) => ({ ...emptyTiming(2, 25), status: 'paused', elapsed, events });
+const kickoff = START.map((id) => ev(0, 'in', id));
+
+check('tavoiteaika jaetaan kiertävien pelaajien kesken', () => {
+  // 50 min x 7 kiertävää kenttäpaikkaa / 10 kiertävää pelaajaa = 35 min.
+  const plan = subPlan(game(kickoff, 0), { squad: SQUAD, fixed: ['mv'] });
+  assert.equal(plan.slots, 7);
+  assert.equal(plan.pool, 10);
+  assert.equal(plan.target, 35 * 60);
+  // Maalivahti ei kierrä eikä hänelle lasketa tavoitetta.
+  assert.equal(plan.by('mv').fixed, true);
+  assert.equal(plan.by('mv').needed, 0);
+});
+
+check('ilman kiinteää maalivahtia koko ryhmä kiertää', () => {
+  const plan = subPlan(game(kickoff, 0), { squad: SQUAD });
+  assert.equal(plan.slots, 8);
+  assert.equal(plan.pool, 11);
+  // 50 min x 8 / 11 = 36:22
+  assert.equal(plan.target, Math.round((50 * 60 * 8) / 11));
+});
+
+check('jäljessä oleva tunnistetaan tahdista', () => {
+  // Puoliajalla kentällä olleilla on 25 min, penkillä 0 min.
+  const plan = subPlan(game(kickoff, 25 * 60), { squad: SQUAD, fixed: ['mv'] });
+  const onPitch = plan.by('a');
+  const bench = plan.by('h');
+  assert.equal(onPitch.played, 25 * 60);
+  // Tahdin mukaan pitäisi olla 17:30, joten kentällä ollut on 7:30 edellä.
+  assert.equal(onPitch.pace, 7.5 * 60);
+  assert.equal(bench.pace, -17.5 * 60);
+  assert.equal(bench.needed, 35 * 60);
+});
+
+check('ehdotus vaihtaa eniten pelanneen tilalle eniten jäljessä olevan', () => {
+  const plan = subPlan(game(kickoff, 25 * 60), { squad: SQUAD, fixed: ['mv'] });
+  assert.ok(plan.suggestion, 'ehdotus puuttuu');
+  assert.ok(START.includes(plan.suggestion.outId), 'ulos ehdotettu ei ole kentällä');
+  assert.ok(!START.includes(plan.suggestion.inId), 'sisään ehdotettu on jo kentällä');
+  // Maalivahtia ei ehdoteta vaihdettavaksi, kun hän ei kierrä.
+  assert.ok(plan.suggestions.every((s) => s.outId !== 'mv'));
+});
+
+check('tasaisessa tilanteessa ei ehdoteta vaihtoa', () => {
+  // Alkuvihellyksellä kukaan ei ole vielä pelannut, joten vaihdolle ei ole syytä.
+  assert.equal(subPlan(game(kickoff, 0), { squad: SQUAD, fixed: ['mv'] }).suggestion, null);
+  // Kun kentällä olleille on kertynyt aikaa, ehdotus syntyy.
+  assert.ok(subPlan(game(kickoff, 10 * 60), { squad: SQUAD, fixed: ['mv'] }).suggestion);
+  // Jos kaikki ovat pelanneet saman verran, ehdotusta ei tule.
+  const even = game([...kickoff, ev(1500, 'out', 'a'), ev(1500, 'in', 'h'),
+    ev(1500, 'out', 'b'), ev(1500, 'in', 'i')], 1500);
+  const plan = subPlan(even, { squad: ['a', 'b', 'h', 'i'], at: 1500 });
+  assert.equal(plan.by('a').played, plan.by('b').played);
+  assert.ok(plan.suggestions.every((s) => s.gain > 60));
+});
+
+check('takaraja kertoo, milloin vaihto on viimeistään tehtävä', () => {
+  const plan = subPlan(game(kickoff, 10 * 60), { squad: SQUAD, fixed: ['mv'] });
+  // Penkkiläinen tarvitsee 35 min, ottelua on 50 min: viimeistään 15:00.
+  assert.equal(plan.deadline, 15 * 60);
+  assert.equal(plan.reachable, true);
+  assert.equal(plan.shortfall, 0);
+  // Jos samassa tilanteessa on jo 20 min pelattu, tasaus ei enää onnistu:
+  // penkkiläinen tarvitsee 35 min, mutta peliaikaa on jäljellä 30 min.
+  const late = subPlan(game(kickoff, 20 * 60), { squad: SQUAD, fixed: ['mv'] });
+  assert.equal(late.reachable, false);
+  assert.equal(late.shortfall, 5 * 60);
+});
+
+check('ero kertoo, mihin peliajat päätyvät ilman vaihtoja', () => {
+  const plan = subPlan(game(kickoff, 10 * 60), { squad: SQUAD, fixed: ['mv'] });
+  // Kentällä olevat päätyisivät 50 minuuttiin, penkkiläiset nollaan.
+  assert.equal(plan.gap, 50 * 60);
+  const t = game([...kickoff, ev(600, 'out', 'a'), ev(600, 'in', 'h')], 10 * 60);
+  const after = subPlan(t, { squad: SQUAD, fixed: ['mv'] });
+  assert.equal(after.sinceLastSub, 0);
+  assert.equal(after.by('a').played, 10 * 60);
+  assert.equal(after.by('h').played, 0);
+});
+
+check('tasatilanteessa vaihtuu pisimpään kentällä ollut', () => {
+  // d on käynyt penkillä välillä, joten hän on ollut kentällä lyhyimmän ajan.
+  const t = game([...kickoff, ev(300, 'out', 'd'), ev(300, 'in', 'h'),
+    ev(900, 'out', 'h'), ev(900, 'in', 'd')], 20 * 60);
+  const plan = subPlan(t, { squad: SQUAD, fixed: ['mv'] });
+  assert.equal(plan.by('d').stint, 20 * 60 - 900);
+  assert.equal(plan.by('a').stint, 20 * 60);
+  // h on odottanut penkillä pisimpään ja i,j koko ottelun – heillä on vähiten aikaa.
+  assert.equal(currentStint(t, 'i', 20 * 60).onField, false);
+  // Ulos ehdotetaan se, jolla on eniten peliaikaa ja pisin yhtäjaksoinen pätkä.
+  assert.ok(plan.suggestion.outId !== 'd', 'juuri kentälle tullutta ei vaihdeta ensin');
+  assert.ok(['i', 'j'].includes(plan.suggestion.inId), 'pisimpään odottanut sisään');
+});
+
+check('vähimmäisminuutit tavoitteena', () => {
+  const plan = subPlan(game(kickoff, 25 * 60), { squad: SQUAD, fixed: ['mv'], mode: 'min', minMinutes: 20 });
+  assert.equal(plan.target, 20 * 60);
+  // Kentällä ollut on jo yli tavoitteen, penkkiläiseltä puuttuu koko 20 min.
+  assert.equal(plan.by('a').needed, 0);
+  assert.equal(plan.by('h').needed, 20 * 60);
+  assert.equal(plan.suggestion.inId !== undefined, true);
+});
+
+check('lisäaika ei kasvata jaettavaa peliaikaa', () => {
+  const plan = subPlan(game(kickoff, 56 * 60), { squad: SQUAD, fixed: ['mv'] });
+  assert.equal(plan.elapsed, 50 * 60);
+  assert.equal(plan.remaining, 0);
+});
+
+check('suunnitelman asetukset saavat oletukset', () => {
+  assert.deepEqual(planSettings(null), { mode: 'tasan', minMinutes: 20, gkRotates: false });
+  assert.equal(planSettings({ plan: { mode: 'min' } }).mode, 'min');
+  assert.equal(planSettings({ plan: { mode: 'min' } }).minMinutes, 20);
 });
 
 console.log(`OK – peliajan laskenta (${checks} tarkistusta)`);

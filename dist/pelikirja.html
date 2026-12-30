@@ -509,6 +509,26 @@ a.btn { text-decoration: none; }
 .btn-row { display: flex; gap: 12px; }
 .btn-row > .btn { flex: 1; }
 
+/* ---------- Vaihtosuunnitelma ---------- */
+
+.card.plan { border-color: var(--accent-line); }
+/* Ulos ja sisään -merkinnät ehdotuksessa. */
+.tag {
+  flex: none; padding: 3px 8px; border-radius: 999px;
+  font-size: 10.5px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase;
+  background: var(--surface-2); border: 1px solid var(--line); color: var(--ink-3);
+}
+.tag.in { background: var(--accent-soft); border-color: var(--accent-line); color: var(--accent); }
+.tag.out { background: var(--amber-soft); border-color: var(--amber-line); color: var(--amber); }
+/* Peliaika ja ero tasaiseen tahtiin allekkain pelaajarivillä. */
+.timecol { flex: none; text-align: right; line-height: 1.15; }
+.pace {
+  display: block; margin-top: 1px;
+  font-size: 11.5px; font-weight: 700; font-variant-numeric: tabular-nums;
+  color: var(--ink-3);
+}
+.pace:empty { display: none; }
+
 .chips { display: flex; flex-wrap: wrap; gap: 8px; }
 /* Joukkuesuodatin: rivi pysyy yhdellä rivillä ja vierii tarvittaessa. */
 .chips.scroll-x {
@@ -1501,7 +1521,135 @@ function fmtEventClock(at, timing) {
   return `${Math.round(p.shown / 60)}+${Math.floor(p.extra / 60)}:${String(Math.round(p.extra) % 60).padStart(2, '0')}`;
 }
 
-return { DEFAULT_PERIODS, DEFAULT_PERIOD_MINUTES, emptyTiming, clockSeconds, playingTimes, onField, substitutions, periodStarts, clockParts, periodOf, totalSeconds, CARDS, matchEvents, goalsFrom, fmtClock, fmtMinutes, fmtExtra, fmtEventClock };
+/* ---------- Vaihtosuunnittelu ---------- */
+
+/**
+ * Kuinka kauan pelaaja on ollut nykyisessä tilassaan: kentällä yhtäjaksoisesti
+ * tai penkillä viime vaihdosta. Ottelun alusta penkillä ollut saa koko ajan.
+ */
+function currentStint(timing, playerId, at = clockSeconds(timing)) {
+  let onField = false;
+  let since = 0;
+  for (const e of ordered(timing?.events)) {
+    if (e.at > at) break;
+    if (e.playerId !== playerId) continue;
+    if (e.type === 'in') { onField = true; since = e.at; }
+    else if (e.type === 'out') { onField = false; since = e.at; }
+  }
+  return { onField, since, seconds: Math.max(0, Math.round(at - since)) };
+}
+
+const DEFAULT_PLAN = { mode: 'tasan', minMinutes: 20, gkRotates: false };
+
+/** Ottelun vaihtosuunnitelman asetukset oletuksineen. */
+const planSettings = (timing) => ({ ...DEFAULT_PLAN, ...(timing?.plan || {}) });
+
+/**
+ * Vaihtosuunnitelma: paljonko kullekin ryhmän pelaajalle kuuluu peliaikaa,
+ * kuka on jäljessä ja mikä vaihto tasaisi tilannetta eniten.
+ *
+ * Laskenta on puhdasta, jotta sen voi testata ilman selainta. Kaikki ajat ovat
+ * sekunteja. Jakson yli menevä lisäaika ei kasvata jaettavaa peliaikaa.
+ *
+ * @param {object} timing
+ * @param {object} opts
+ * @param {string[]} opts.squad       ottelun ryhmä: kentällä olevat ja vaihtopenkki
+ * @param {string[]} [opts.fixed]     pelaajat, jotka eivät kierrä (esim. maalivahti)
+ * @param {number}  [opts.at]         ottelukellon hetki
+ * @param {string}  [opts.mode]       'tasan' = sama aika kaikille, 'min' = vähintään minMinutes
+ * @param {number}  [opts.minMinutes] tavoiteminuutit, kun mode on 'min'
+ */
+function subPlan(timing, {
+  squad = [], fixed = [], at = clockSeconds(timing),
+  mode = DEFAULT_PLAN.mode, minMinutes = DEFAULT_PLAN.minMinutes,
+} = {}) {
+  const total = totalSeconds(timing);
+  // Lisäaika ei kasvata jaettavaa peliaikaa: suunnitelma tehdään ottelun pituudelle.
+  const elapsed = Math.min(Math.max(0, Math.round(at)), total);
+  const remaining = Math.max(0, total - elapsed);
+  const times = playingTimes(timing, at);
+  const field = onField(timing, at);
+
+  const inSquad = (id) => squad.includes(id);
+  // Pelaaja ei kierrä vain, jos hän on kentällä: penkille jäänyt maalivahti
+  // osallistuu kiertoon kuten muutkin.
+  const fixedSet = new Set(fixed.filter((id) => inSquad(id) && field.has(id)));
+  const pool = squad.filter((id) => !fixedSet.has(id));
+  const onPitch = squad.filter((id) => field.has(id));
+  // Kiertoon jäävät kenttäpaikat.
+  const slots = Math.max(0, onPitch.length - fixedSet.size);
+
+  // Tavoiteaika kierrossa olevalle pelaajalle koko ottelussa.
+  const even = pool.length ? (total * slots) / pool.length : 0;
+  const target = mode === 'min' ? Math.min(total, Math.max(0, minMinutes) * 60) : even;
+  // Missä pelaajan pitäisi juuri nyt olla, jos peliaika kertyy tasaisesti.
+  const paceTarget = total ? (target * elapsed) / total : 0;
+
+  const players = squad.map((id) => {
+    const played = times.get(id) || 0;
+    const rotates = !fixedSet.has(id);
+    return {
+      id,
+      played,
+      onField: field.has(id),
+      fixed: !rotates,
+      // Kuinka kauan pelaaja on ollut yhtäjaksoisesti kentällä tai penkillä.
+      stint: currentStint(timing, id, at).seconds,
+      // Kuinka paljon peliaikaa vielä puuttuu tavoitteesta.
+      needed: rotates ? Math.max(0, Math.round(target - played)) : 0,
+      // Ero siihen, missä pelaajan pitäisi juuri nyt olla. Negatiivinen = jäljessä.
+      pace: rotates ? Math.round(played - paceTarget) : 0,
+    };
+  });
+
+  const by = (id) => players.find((p) => p.id === id);
+  // Tasatilanteessa vaihdetaan se, joka on ollut pisimpään yhtäjaksoisesti
+  // kentällä, ja sisään se, joka on odottanut penkillä pisimpään.
+  const outs = players.filter((p) => p.onField && !p.fixed)
+    .sort((a, b) => a.needed - b.needed || b.stint - a.stint || b.played - a.played);
+  const ins = players.filter((p) => !p.onField)
+    .sort((a, b) => b.needed - a.needed || b.stint - a.stint || a.played - b.played);
+
+  // Ehdotukset paremmuusjärjestyksessä: eniten jäljessä oleva tilalle sille,
+  // jolla on eniten peliaikaa. Hyöty on se, kuinka paljon ero kaventuu.
+  const suggestions = [];
+  for (const i of ins) {
+    for (const o of outs) {
+      const gain = Math.round(i.needed - o.needed);
+      if (gain > 60) suggestions.push({ outId: o.id, inId: i.id, gain });
+    }
+  }
+  suggestions.sort((a, b) => b.gain - a.gain);
+
+  // Viimeinen hetki, jolloin eniten jäljessä oleva ehtii vielä tavoitteeseensa.
+  const maxNeeded = ins.length ? Math.max(...ins.map((p) => p.needed)) : 0;
+  const deadline = maxNeeded > 0 ? total - maxNeeded : null;
+
+  // Ero ryhmän sisällä, jos vaihtoja ei enää tehtäisi.
+  const ends = players.filter((p) => !p.fixed).map((p) => p.played + (p.onField ? remaining : 0));
+  const gap = ends.length ? Math.round(Math.max(...ends) - Math.min(...ends)) : 0;
+
+  const subs = substitutions(timing).filter((s) => s.at <= at);
+  const lastSub = subs.length ? Math.max(...subs.map((s) => s.at)) : null;
+
+  return {
+    total, elapsed, remaining, slots, pool: pool.length,
+    target: Math.round(target),
+    players,
+    suggestions,
+    suggestion: suggestions[0] || null,
+    deadline,
+    // Ehtiikö eniten jäljessä oleva vielä tavoitteeseensa?
+    reachable: maxNeeded <= remaining,
+    // Paljonko tavoitteesta jää vajaaksi, vaikka pelaaja olisi loppuajan kentällä.
+    shortfall: Math.max(0, Math.round(maxNeeded - remaining)),
+    gap,
+    sinceLastSub: lastSub === null ? null : Math.max(0, Math.round(at - lastSub)),
+    by,
+  };
+}
+
+return { DEFAULT_PERIODS, DEFAULT_PERIOD_MINUTES, emptyTiming, clockSeconds, playingTimes, onField, substitutions, periodStarts, clockParts, periodOf, totalSeconds, CARDS, matchEvents, goalsFrom, fmtClock, fmtMinutes, fmtExtra, fmtEventClock, currentStint, DEFAULT_PLAN, planSettings, subPlan };
 };
 
 __mods['drills'] = () => {
@@ -5156,7 +5304,9 @@ const {
 const {
   clockSeconds, playingTimes, onField, substitutions, totalSeconds, clockParts,
   matchEvents, goalsFrom, CARDS, fmtClock, fmtMinutes, fmtExtra, fmtEventClock,
+  subPlan, planSettings,
 } = __req('timing');
+const { getFormation } = __req('formations');
 // Kello päivittyy sekunnin välein ilman koko näkymän uudelleenpiirtoa.
 let ticker = null;
 
@@ -5246,11 +5396,25 @@ function trackingTab(match) {
   const atLeast = squad.filter((id) => secondsOf(id) === least);
   const leastPlayed = atLeast.length === 1 ? atLeast[0] : null;
 
+  /* --- Vaihtosuunnitelma --- */
+  const settings = planSettings(timing);
+  // Maalivahti ei oletuksena kierrä: hänen aikansa ei kuulu kenttäpelaajien jakoon.
+  const gkId = settings.gkRotates ? null : goalkeeperId(match);
+  const planAt = (seconds = at()) => subPlan(matchById(match.id)?.timing || timing, {
+    squad, fixed: gkId ? [gkId] : [], at: seconds,
+    mode: settings.mode, minMinutes: settings.minMinutes,
+  });
+  let plan = planAt(at());
+  const paceEls = new Map();
+
   const row = (playerId, isOn) => {
     const p = playerById(playerId);
     if (!p) return null;
     const timeEl = h('span', { class: 'tnum bold', text: fmtMinutes(times.get(playerId) || 0) });
     live.push({ el: timeEl, playerId });
+    // Ero tasaiseen tahtiin: −4 tarkoittaa neljää minuuttia jäljessä.
+    const paceEl = h('span', { class: 'pace', text: paceText(plan.by(playerId)) });
+    paceEls.set(playerId, paceEl);
     return h('div', { class: 'card row' },
       h('span', { class: `numchip${isOn ? ' accent' : ''}`, text: p.number ?? '–' }),
       h('span', { class: 'grow' },
@@ -5258,13 +5422,17 @@ function trackingTab(match) {
         playerId === leastPlayed
           ? h('span', { class: 'badge draw', text: 'vähiten peliaikaa' })
           : null),
-      timeEl,
+      // Peliaika ja tahtiero samaan sarakkeeseen, jotta nimelle jää tilaa.
+      h('span', { class: 'timecol' }, timeEl, paceEl),
       h('button', {
         class: isOn ? 'btn sm' : 'btn sm primary',
         disabled: timing.status === 'ended',
         onclick: () => openSwap(match, playerId, isOn, commit),
       }, isOn ? 'Vaihda' : 'Kentälle'));
   };
+
+  const planCard = planBox(match, plan, planAt, commit, settings);
+  if (planCard) wrap.append(planCard.el);
 
   wrap.append(h('div', { class: 'section-title', text: `Kentällä (${field.size})` }));
   const byNumber = (a, b) => (playerById(a)?.number ?? 999) - (playerById(b)?.number ?? 999);
@@ -5312,10 +5480,181 @@ function trackingTab(match) {
       nextBtn.textContent = `Aloita ${Math.min(live_.timing.periods, live2.period + 1)}. jakso`;
       const current = playingTimes(live_.timing, seconds);
       for (const item of live) item.el.textContent = fmtMinutes(current.get(item.playerId) || 0);
+      // Vaihtosuunnitelma elää kellon mukana: tahti, takaraja ja ehdotus.
+      plan = planAt(seconds);
+      for (const [playerId, el] of paceEls) el.textContent = paceText(plan.by(playerId));
+      if (planCard) planCard.update(plan);
     }, 1000);
   }
 
   return wrap;
+}
+
+/* ---------- Vaihtosuunnitelma ---------- */
+
+/** Avauskokoonpanon maalivahti. Hän ei oletuksena kierrä muiden kanssa. */
+function goalkeeperId(match) {
+  const formation = getFormation(match.lineup?.formation);
+  const i = formation.slots.findIndex((slot) => slot.pos === 'MV');
+  return i >= 0 ? (match.lineup.slots[i] || null) : null;
+}
+
+/** Ero tasaiseen tahtiin minuutteina: −4 on jäljessä, +3 edellä. */
+function paceText(entry) {
+  if (!entry || entry.fixed) return '';
+  const minutes = Math.round(entry.pace / 60);
+  if (!minutes) return '';
+  // Miinusmerkki typografisena, jotta se erottuu yhdysmerkistä.
+  return minutes > 0 ? `+${minutes}` : `\u2212${Math.abs(minutes)}`;
+}
+
+const planTargetText = (plan, settings) => (settings.mode === 'min'
+  ? `Tavoite vähintään ${Math.round(plan.target / 60)} min / pelaaja`
+  : `Tavoite ${Math.round(plan.target / 60)} min / pelaaja`);
+
+function planStatusText(plan) {
+  const parts = [];
+  if (plan.suggestion && plan.deadline !== null) {
+    if (!plan.reachable) {
+      parts.push(`Tavoitteeseen ei enää ehdi – noin ${fmtMinutes(plan.shortfall)} jää vajaaksi`);
+    } else if (plan.deadline <= plan.elapsed) {
+      parts.push('Vaihto nyt, jotta peliaika tasaantuu');
+    } else {
+      parts.push(`Vaihto viimeistään ${fmtClock(plan.deadline)}`);
+    }
+  } else if (!plan.suggestion) {
+    parts.push('Peliajat ovat tasassa');
+  }
+  if (plan.sinceLastSub !== null) {
+    parts.push(plan.sinceLastSub < 60 ? 'edellinen vaihto juuri nyt' : `edellisestä vaihdosta ${fmtClock(plan.sinceLastSub)}`);
+  }
+  return parts.join(' · ');
+}
+
+/**
+ * Kortti, joka ehdottaa seuraavaa vaihtoa peliaikojen mukaan. Palauttaa myös
+ * update-funktion, jolla kortti pysyy kellon tahdissa ilman uudelleenpiirtoa.
+ */
+function planBox(match, plan, planAt, commit, settings) {
+  if (plan.pool < 2) return null;
+  // Päättyneestä ottelusta näytetään enää se, miten peliaika jakautui.
+  if (match.timing?.status === 'ended') {
+    const rotating = plan.players.filter((p) => !p.fixed);
+    const low = Math.min(...rotating.map((p) => p.played));
+    const high = Math.max(...rotating.map((p) => p.played));
+    return {
+      el: h('div', { class: 'card stack plan', style: 'gap:6px' },
+        h('span', { class: 'eyebrow', text: 'Peliajan jakautuminen' }),
+        h('div', { class: 'bold', text: `${fmtMinutes(low)} – ${fmtMinutes(high)}` }),
+        h('div', { class: 'tiny muted', text: `Ero ${fmtMinutes(high - low)}${plan.players.some((p) => p.fixed) ? ' · maalivahti ei mukana' : ''}` })),
+      update() {},
+    };
+  }
+
+  // Ohitetut ehdotukset: valmentaja voi haluta pitää pelaajan kentällä.
+  const skipped = new Set();
+  const key = (s) => `${s.outId}>${s.inId}`;
+  const pick = (p) => p.suggestions.find((s) => !skipped.has(key(s))) || null;
+
+  const targetEl = h('div', { class: 'tiny muted', text: planTargetText(plan, settings) });
+  const statusEl = h('div', { class: 'tiny muted', text: planStatusText(plan) });
+  const body = h('div', { class: 'stack', style: 'gap:8px' });
+
+  const el = h('div', { class: 'card stack plan', style: 'gap:10px' },
+    h('div', { class: 'row between' },
+      h('span', { class: 'eyebrow', text: 'Vaihtosuunnitelma' }),
+      h('button', { class: 'btn sm ghost', onclick: () => openPlanSheet(match, commit, settings) }, 'Tavoite')),
+    targetEl,
+    body,
+    statusEl);
+
+  let shown = null;              // nyt näytetty ehdotus
+  const sideRow = (entry, label, cls) => {
+    const p = playerById(entry.id);
+    return h('div', { class: 'row' },
+      h('span', { class: `numchip${cls === 'in' ? ' accent' : ''}`, text: p?.number ?? '–' }),
+      h('span', { class: 'grow' },
+        h('div', { class: 'bold ellip', text: p?.name || 'Pelaaja' }),
+        h('div', { class: 'tiny muted', text: `${fmtMinutes(entry.played)}${entry.needed ? ` · puuttuu ${fmtMinutes(entry.needed)}` : ''}` })),
+      h('span', { class: `tag ${cls}`, text: label }));
+  };
+
+  const draw = (p) => {
+    const next = pick(p);
+    shown = next;
+    body.replaceChildren();
+    if (!next) {
+      add(body, h('div', { class: 'tiny muted', text: 'Ei vaihtotarvetta juuri nyt.' }));
+      return;
+    }
+    add(body,
+      sideRow(p.by(next.outId), 'Ulos', 'out'),
+      sideRow(p.by(next.inId), 'Sisään', 'in'),
+      h('div', { class: 'btn-row', style: 'margin-top:2px' },
+        h('button', {
+          class: 'btn primary',
+          onclick: () => commit((m) => substitute(m, next.outId, next.inId)),
+        }, 'Tee vaihto'),
+        h('button', {
+          class: 'btn ghost',
+          onclick: () => { skipped.add(key(next)); draw(planAt()); },
+        }, 'Ohita')));
+  };
+  draw(plan);
+
+  return {
+    el,
+    update(p) {
+      targetEl.textContent = planTargetText(p, settings);
+      statusEl.textContent = planStatusText(p);
+      const next = pick(p);
+      // Rivit piirretään uudelleen vain, kun ehdotus vaihtuu – muuten
+      // napautus osuisi juuri vaihtuneeseen painikkeeseen.
+      if ((next && key(next)) !== (shown && key(shown))) draw(p);
+    },
+  };
+}
+
+/** Tavoitteen asetukset: tasan vai vähintään, ja kiertääkö maalivahti. */
+function openPlanSheet(match, commit, settings) {
+  sheet('Peliajan tavoite', (body, close) => {
+    let mode = settings.mode;
+    const minI = h('input', {
+      type: 'number', value: settings.minMinutes, min: '1', max: '120', inputmode: 'numeric',
+    });
+    const minField = h('label', { class: 'field', style: mode === 'min' ? '' : 'display:none' },
+      h('span', { text: 'Vähintään minuuttia / pelaaja' }), minI);
+    const seg = h('div', { class: 'segmented' },
+      h('button', { type: 'button', class: mode === 'tasan' ? 'on' : '', onclick: (e) => setMode('tasan', e) }, 'Tasan kaikille'),
+      h('button', { type: 'button', class: mode === 'min' ? 'on' : '', onclick: (e) => setMode('min', e) }, 'Vähintään'));
+    function setMode(v, e) {
+      mode = v;
+      [...seg.children].forEach((b) => b.classList.remove('on'));
+      e.currentTarget.classList.add('on');
+      minField.style.display = v === 'min' ? '' : 'none';
+    }
+    let gkRotates = settings.gkRotates;
+    const gkBtn = h('button', { class: `chip${gkRotates ? ' on' : ''}`, type: 'button' }, 'Maalivahti kiertää');
+    gkBtn.onclick = () => { gkRotates = !gkRotates; gkBtn.classList.toggle('on', gkRotates); };
+
+    add(body,
+      h('p', { class: 'tiny muted', style: 'margin:0 0 10px' },
+        'Tasan jakaa peliajan kaikkien kesken. Vähintään varmistaa, että jokainen saa oman minuuttimääränsä.'),
+      seg,
+      minField,
+      h('p', { class: 'tiny muted', style: 'margin:12px 0 6px' },
+        'Maalivahdin peliaika ei oletuksena kuulu kenttäpelaajien jakoon.'),
+      gkBtn,
+      h('button', {
+        class: 'btn primary', style: 'margin-top:16px',
+        onclick: () => {
+          const minMinutes = Math.max(1, Number(minI.value) || settings.minMinutes);
+          commit((m) => { ensureTiming(m).plan = { mode, minMinutes, gkRotates }; });
+          close();
+          toast('Tavoite tallennettu');
+        },
+      }, 'Tallenna'));
+  });
 }
 
 const periodText = (timing, seconds) => {

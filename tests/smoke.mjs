@@ -1728,6 +1728,110 @@ for (const [label, size] of [['tabletti pysty', { width: 800, height: 1280 }],
   await ctx3.close();
 }
 
+// --- Vaihtosuunnittelija ehdottaa ja tekee vaihdon ---
+{
+  const ctx7 = await browser.newContext({ viewport: { width: 390, height: 844 }, locale: 'fi-FI' });
+  const vp = await ctx7.newPage();
+  vp.on('pageerror', (e) => errors.push('vaihtosuunnitelma: ' + e.message));
+  await vp.goto('http://localhost:8777/index.html');
+  await vp.evaluate(() => {
+    const names = ['Veikko Vahti', 'Aapo Aalto', 'Bertta Broman', 'Cecilia Castrén', 'Daniel Dahl',
+      'Eemil Eskola', 'Fanni Forsman', 'Gabriel Grönroos', 'Hilla Haapala', 'Into Ikonen', 'Jalo Järvinen'];
+    const players = names.map((name, i) => ({
+      id: 'p' + i, name, number: i + 1, roles: i === 0 ? ['MV'] : ['KK'], active: true }));
+    const starters = players.slice(0, 8).map((p) => p.id);
+    // Ottelu on käynnissä: 15 min pelattu, avauskokoonpano kentällä koko ajan.
+    localStorage.setItem('pelikirja.v1', JSON.stringify({
+      version: 1, team: { name: 'Ilves', season: '2027' }, players, staff: [], lineups: [], drills: [], tournaments: [],
+      matches: [{ id: 'm1', date: '2027-05-01', time: '12:00', opponent: 'FC Vaihto', home: true,
+        type: 'ottelu', venue: '', videoUrl: '', notes: '',
+        lineup: { formation: '8-2-3-2', slots: starters, bench: players.slice(8).map((p) => p.id),
+          positions: {}, drawings: [], staff: [] },
+        timing: { status: 'paused', startedAt: null, elapsed: 900, periods: 2, periodMinutes: 25,
+          periodStarts: [0], events: starters.map((id, i) => ({ id: 'in' + i, at: 0, type: 'in', playerId: id })) } }],
+    }));
+  });
+  await vp.reload();
+  await vp.waitForTimeout(500);
+  await vp.evaluate(() => { location.hash = '#/ottelu/m1'; });
+  await vp.waitForTimeout(450);
+  await vp.locator('#view .segmented.four button', { hasText: 'Seuranta' }).click();
+  await vp.waitForTimeout(500);
+
+  const planText = () => vp.locator('#view .card.plan').textContent().then((t2) => t2.replace(/\s+/g, ' '));
+  const suggestion = () => vp.locator('#view .card.plan .card, #view .card.plan .row').evaluateAll((els) => els
+    .filter((el) => el.querySelector('.tag'))
+    .map((el) => ({ name: el.querySelector('.bold')?.textContent || '', tag: el.querySelector('.tag')?.textContent || '' })));
+
+  // 1. Tavoite lasketaan kiertävien kesken: 50 min x 7 paikkaa / 10 pelaajaa = 35 min
+  const first = await planText();
+  if (!first.includes('Tavoite 35 min / pelaaja')) {
+    console.error('Vaihtosuunnitelman tavoite väärin: ' + first); process.exit(1);
+  }
+  // 2. Ehdotus: kentältä pois kentällä ollut, sisään penkiltä
+  let pair = await suggestion();
+  if (pair.length !== 2 || pair[0].tag !== 'Ulos' || pair[1].tag !== 'Sisään') {
+    console.error('Vaihtoehdotus puuttuu: ' + JSON.stringify(pair)); process.exit(1);
+  }
+  if (!['Hilla Haapala', 'Into Ikonen', 'Jalo Järvinen'].includes(pair[1].name)) {
+    console.error('Sisään ehdotettu ei ole vaihtopenkiltä: ' + pair[1].name); process.exit(1);
+  }
+  // 3. Maalivahtia ei ehdoteta pois, kun hän ei kierrä
+  if (pair[0].name === 'Veikko Vahti') {
+    console.error('Maalivahti ehdotettiin vaihdettavaksi'); process.exit(1);
+  }
+  // 4. Ohita vaihtaa ehdotuksen toiseen
+  const skipped = pair.map((x) => x.name).join('>');
+  await vp.locator('#view .card.plan .btn.ghost', { hasText: 'Ohita' }).click();
+  await vp.waitForTimeout(300);
+  pair = await suggestion();
+  if (pair.map((x) => x.name).join('>') === skipped) {
+    console.error('Ohita ei vaihtanut ehdotusta: ' + skipped); process.exit(1);
+  }
+  // 5. Tee vaihto kirjaa vaihdon oikeasti
+  const [outName, inName] = pair.map((x) => x.name);
+  await vp.locator('#view .card.plan .btn.primary', { hasText: 'Tee vaihto' }).click();
+  await vp.waitForTimeout(500);
+  const events = await vp.locator('#view .card.row').allTextContents();
+  const subLine = events.find((t2) => t2.includes(inName) && t2.includes(outName));
+  if (!subLine) {
+    console.error('Vaihtoa ei kirjattu tapahtumiin: ' + JSON.stringify(events.slice(-4))); process.exit(1);
+  }
+  const state = await vp.evaluate(() => JSON.parse(localStorage.getItem('pelikirja.v1')).matches[0].timing.events);
+  if (!state.some((e) => e.type === 'out' && e.at > 0) || !state.some((e) => e.type === 'in' && e.at > 0)) {
+    console.error('Vaihtotapahtumat puuttuvat tallennetusta datasta'); process.exit(1);
+  }
+  // 6. Tavoitteen voi vaihtaa vähimmäisminuutteihin ja maalivahdin kiertoon
+  await vp.locator('#view .card.plan .btn.ghost', { hasText: 'Tavoite' }).click();
+  await vp.waitForTimeout(350);
+  await vp.locator('#overlay .segmented button', { hasText: 'Vähintään' }).click();
+  await vp.locator('#overlay input[type=number]').fill('30');
+  await vp.locator('#overlay .chip', { hasText: 'Maalivahti kiertää' }).click();
+  await vp.locator('#overlay .btn.primary', { hasText: 'Tallenna' }).click();
+  await vp.waitForTimeout(600);
+  const second = await planText();
+  if (!second.includes('Tavoite vähintään 30 min / pelaaja')) {
+    console.error('Tavoitetta ei tallennettu: ' + second); process.exit(1);
+  }
+  const rotating = await vp.evaluate(() => JSON.parse(localStorage.getItem('pelikirja.v1')).matches[0].timing.plan);
+  if (!rotating || rotating.mode !== 'min' || rotating.minMinutes !== 30 || rotating.gkRotates !== true) {
+    console.error('Tavoiteasetukset eivät tallentuneet: ' + JSON.stringify(rotating)); process.exit(1);
+  }
+  // Kuvakaappaus otetaan tältä sivulta: shot() on sidottu pääsivuun.
+  await vp.screenshot({ path: `${SHOT}/19-vaihtosuunnitelma.png` });
+  // 7. Päättyneessä ottelussa näkyy peliajan jakautuminen
+  await vp.locator('#view .btn.ghost', { hasText: 'Päätä ottelu' }).click();
+  await vp.waitForTimeout(300);
+  await vp.locator('#overlay .btn', { hasText: 'Päätä' }).last().click();
+  await vp.waitForTimeout(600);
+  const ended = await planText();
+  if (!ended.includes('Peliajan jakautuminen') || !ended.includes('Ero')) {
+    console.error('Päättyneen ottelun yhteenveto puuttuu: ' + ended); process.exit(1);
+  }
+  console.log('vaihtosuunnitelma: ehdotus, ohitus, vaihto, tavoite ja yhteenveto toimivat');
+  await ctx7.close();
+}
+
 // --- Kadonnut valmentaja näkyy silti kokoonpanossa ---
 {
   const ctx4 = await browser.newContext({ viewport: { width: 390, height: 844 }, locale: 'fi-FI' });

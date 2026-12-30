@@ -9,7 +9,9 @@ import {
 import {
   clockSeconds, playingTimes, onField, substitutions, totalSeconds, clockParts,
   matchEvents, goalsFrom, CARDS, fmtClock, fmtMinutes, fmtExtra, fmtEventClock,
+  subPlan, planSettings,
 } from '../timing.js';
+import { getFormation } from '../formations.js';
 
 // Kello päivittyy sekunnin välein ilman koko näkymän uudelleenpiirtoa.
 let ticker = null;
@@ -100,11 +102,25 @@ export function trackingTab(match) {
   const atLeast = squad.filter((id) => secondsOf(id) === least);
   const leastPlayed = atLeast.length === 1 ? atLeast[0] : null;
 
+  /* --- Vaihtosuunnitelma --- */
+  const settings = planSettings(timing);
+  // Maalivahti ei oletuksena kierrä: hänen aikansa ei kuulu kenttäpelaajien jakoon.
+  const gkId = settings.gkRotates ? null : goalkeeperId(match);
+  const planAt = (seconds = at()) => subPlan(matchById(match.id)?.timing || timing, {
+    squad, fixed: gkId ? [gkId] : [], at: seconds,
+    mode: settings.mode, minMinutes: settings.minMinutes,
+  });
+  let plan = planAt(at());
+  const paceEls = new Map();
+
   const row = (playerId, isOn) => {
     const p = playerById(playerId);
     if (!p) return null;
     const timeEl = h('span', { class: 'tnum bold', text: fmtMinutes(times.get(playerId) || 0) });
     live.push({ el: timeEl, playerId });
+    // Ero tasaiseen tahtiin: −4 tarkoittaa neljää minuuttia jäljessä.
+    const paceEl = h('span', { class: 'pace', text: paceText(plan.by(playerId)) });
+    paceEls.set(playerId, paceEl);
     return h('div', { class: 'card row' },
       h('span', { class: `numchip${isOn ? ' accent' : ''}`, text: p.number ?? '–' }),
       h('span', { class: 'grow' },
@@ -112,13 +128,17 @@ export function trackingTab(match) {
         playerId === leastPlayed
           ? h('span', { class: 'badge draw', text: 'vähiten peliaikaa' })
           : null),
-      timeEl,
+      // Peliaika ja tahtiero samaan sarakkeeseen, jotta nimelle jää tilaa.
+      h('span', { class: 'timecol' }, timeEl, paceEl),
       h('button', {
         class: isOn ? 'btn sm' : 'btn sm primary',
         disabled: timing.status === 'ended',
         onclick: () => openSwap(match, playerId, isOn, commit),
       }, isOn ? 'Vaihda' : 'Kentälle'));
   };
+
+  const planCard = planBox(match, plan, planAt, commit, settings);
+  if (planCard) wrap.append(planCard.el);
 
   wrap.append(h('div', { class: 'section-title', text: `Kentällä (${field.size})` }));
   const byNumber = (a, b) => (playerById(a)?.number ?? 999) - (playerById(b)?.number ?? 999);
@@ -166,10 +186,181 @@ export function trackingTab(match) {
       nextBtn.textContent = `Aloita ${Math.min(live_.timing.periods, live2.period + 1)}. jakso`;
       const current = playingTimes(live_.timing, seconds);
       for (const item of live) item.el.textContent = fmtMinutes(current.get(item.playerId) || 0);
+      // Vaihtosuunnitelma elää kellon mukana: tahti, takaraja ja ehdotus.
+      plan = planAt(seconds);
+      for (const [playerId, el] of paceEls) el.textContent = paceText(plan.by(playerId));
+      if (planCard) planCard.update(plan);
     }, 1000);
   }
 
   return wrap;
+}
+
+/* ---------- Vaihtosuunnitelma ---------- */
+
+/** Avauskokoonpanon maalivahti. Hän ei oletuksena kierrä muiden kanssa. */
+function goalkeeperId(match) {
+  const formation = getFormation(match.lineup?.formation);
+  const i = formation.slots.findIndex((slot) => slot.pos === 'MV');
+  return i >= 0 ? (match.lineup.slots[i] || null) : null;
+}
+
+/** Ero tasaiseen tahtiin minuutteina: −4 on jäljessä, +3 edellä. */
+function paceText(entry) {
+  if (!entry || entry.fixed) return '';
+  const minutes = Math.round(entry.pace / 60);
+  if (!minutes) return '';
+  // Miinusmerkki typografisena, jotta se erottuu yhdysmerkistä.
+  return minutes > 0 ? `+${minutes}` : `\u2212${Math.abs(minutes)}`;
+}
+
+const planTargetText = (plan, settings) => (settings.mode === 'min'
+  ? `Tavoite vähintään ${Math.round(plan.target / 60)} min / pelaaja`
+  : `Tavoite ${Math.round(plan.target / 60)} min / pelaaja`);
+
+function planStatusText(plan) {
+  const parts = [];
+  if (plan.suggestion && plan.deadline !== null) {
+    if (!plan.reachable) {
+      parts.push(`Tavoitteeseen ei enää ehdi – noin ${fmtMinutes(plan.shortfall)} jää vajaaksi`);
+    } else if (plan.deadline <= plan.elapsed) {
+      parts.push('Vaihto nyt, jotta peliaika tasaantuu');
+    } else {
+      parts.push(`Vaihto viimeistään ${fmtClock(plan.deadline)}`);
+    }
+  } else if (!plan.suggestion) {
+    parts.push('Peliajat ovat tasassa');
+  }
+  if (plan.sinceLastSub !== null) {
+    parts.push(plan.sinceLastSub < 60 ? 'edellinen vaihto juuri nyt' : `edellisestä vaihdosta ${fmtClock(plan.sinceLastSub)}`);
+  }
+  return parts.join(' · ');
+}
+
+/**
+ * Kortti, joka ehdottaa seuraavaa vaihtoa peliaikojen mukaan. Palauttaa myös
+ * update-funktion, jolla kortti pysyy kellon tahdissa ilman uudelleenpiirtoa.
+ */
+function planBox(match, plan, planAt, commit, settings) {
+  if (plan.pool < 2) return null;
+  // Päättyneestä ottelusta näytetään enää se, miten peliaika jakautui.
+  if (match.timing?.status === 'ended') {
+    const rotating = plan.players.filter((p) => !p.fixed);
+    const low = Math.min(...rotating.map((p) => p.played));
+    const high = Math.max(...rotating.map((p) => p.played));
+    return {
+      el: h('div', { class: 'card stack plan', style: 'gap:6px' },
+        h('span', { class: 'eyebrow', text: 'Peliajan jakautuminen' }),
+        h('div', { class: 'bold', text: `${fmtMinutes(low)} – ${fmtMinutes(high)}` }),
+        h('div', { class: 'tiny muted', text: `Ero ${fmtMinutes(high - low)}${plan.players.some((p) => p.fixed) ? ' · maalivahti ei mukana' : ''}` })),
+      update() {},
+    };
+  }
+
+  // Ohitetut ehdotukset: valmentaja voi haluta pitää pelaajan kentällä.
+  const skipped = new Set();
+  const key = (s) => `${s.outId}>${s.inId}`;
+  const pick = (p) => p.suggestions.find((s) => !skipped.has(key(s))) || null;
+
+  const targetEl = h('div', { class: 'tiny muted', text: planTargetText(plan, settings) });
+  const statusEl = h('div', { class: 'tiny muted', text: planStatusText(plan) });
+  const body = h('div', { class: 'stack', style: 'gap:8px' });
+
+  const el = h('div', { class: 'card stack plan', style: 'gap:10px' },
+    h('div', { class: 'row between' },
+      h('span', { class: 'eyebrow', text: 'Vaihtosuunnitelma' }),
+      h('button', { class: 'btn sm ghost', onclick: () => openPlanSheet(match, commit, settings) }, 'Tavoite')),
+    targetEl,
+    body,
+    statusEl);
+
+  let shown = null;              // nyt näytetty ehdotus
+  const sideRow = (entry, label, cls) => {
+    const p = playerById(entry.id);
+    return h('div', { class: 'row' },
+      h('span', { class: `numchip${cls === 'in' ? ' accent' : ''}`, text: p?.number ?? '–' }),
+      h('span', { class: 'grow' },
+        h('div', { class: 'bold ellip', text: p?.name || 'Pelaaja' }),
+        h('div', { class: 'tiny muted', text: `${fmtMinutes(entry.played)}${entry.needed ? ` · puuttuu ${fmtMinutes(entry.needed)}` : ''}` })),
+      h('span', { class: `tag ${cls}`, text: label }));
+  };
+
+  const draw = (p) => {
+    const next = pick(p);
+    shown = next;
+    body.replaceChildren();
+    if (!next) {
+      add(body, h('div', { class: 'tiny muted', text: 'Ei vaihtotarvetta juuri nyt.' }));
+      return;
+    }
+    add(body,
+      sideRow(p.by(next.outId), 'Ulos', 'out'),
+      sideRow(p.by(next.inId), 'Sisään', 'in'),
+      h('div', { class: 'btn-row', style: 'margin-top:2px' },
+        h('button', {
+          class: 'btn primary',
+          onclick: () => commit((m) => substitute(m, next.outId, next.inId)),
+        }, 'Tee vaihto'),
+        h('button', {
+          class: 'btn ghost',
+          onclick: () => { skipped.add(key(next)); draw(planAt()); },
+        }, 'Ohita')));
+  };
+  draw(plan);
+
+  return {
+    el,
+    update(p) {
+      targetEl.textContent = planTargetText(p, settings);
+      statusEl.textContent = planStatusText(p);
+      const next = pick(p);
+      // Rivit piirretään uudelleen vain, kun ehdotus vaihtuu – muuten
+      // napautus osuisi juuri vaihtuneeseen painikkeeseen.
+      if ((next && key(next)) !== (shown && key(shown))) draw(p);
+    },
+  };
+}
+
+/** Tavoitteen asetukset: tasan vai vähintään, ja kiertääkö maalivahti. */
+function openPlanSheet(match, commit, settings) {
+  sheet('Peliajan tavoite', (body, close) => {
+    let mode = settings.mode;
+    const minI = h('input', {
+      type: 'number', value: settings.minMinutes, min: '1', max: '120', inputmode: 'numeric',
+    });
+    const minField = h('label', { class: 'field', style: mode === 'min' ? '' : 'display:none' },
+      h('span', { text: 'Vähintään minuuttia / pelaaja' }), minI);
+    const seg = h('div', { class: 'segmented' },
+      h('button', { type: 'button', class: mode === 'tasan' ? 'on' : '', onclick: (e) => setMode('tasan', e) }, 'Tasan kaikille'),
+      h('button', { type: 'button', class: mode === 'min' ? 'on' : '', onclick: (e) => setMode('min', e) }, 'Vähintään'));
+    function setMode(v, e) {
+      mode = v;
+      [...seg.children].forEach((b) => b.classList.remove('on'));
+      e.currentTarget.classList.add('on');
+      minField.style.display = v === 'min' ? '' : 'none';
+    }
+    let gkRotates = settings.gkRotates;
+    const gkBtn = h('button', { class: `chip${gkRotates ? ' on' : ''}`, type: 'button' }, 'Maalivahti kiertää');
+    gkBtn.onclick = () => { gkRotates = !gkRotates; gkBtn.classList.toggle('on', gkRotates); };
+
+    add(body,
+      h('p', { class: 'tiny muted', style: 'margin:0 0 10px' },
+        'Tasan jakaa peliajan kaikkien kesken. Vähintään varmistaa, että jokainen saa oman minuuttimääränsä.'),
+      seg,
+      minField,
+      h('p', { class: 'tiny muted', style: 'margin:12px 0 6px' },
+        'Maalivahdin peliaika ei oletuksena kuulu kenttäpelaajien jakoon.'),
+      gkBtn,
+      h('button', {
+        class: 'btn primary', style: 'margin-top:16px',
+        onclick: () => {
+          const minMinutes = Math.max(1, Number(minI.value) || settings.minMinutes);
+          commit((m) => { ensureTiming(m).plan = { mode, minMinutes, gkRotates }; });
+          close();
+          toast('Tavoite tallennettu');
+        },
+      }, 'Tallenna'));
+  });
 }
 
 const periodText = (timing, seconds) => {
