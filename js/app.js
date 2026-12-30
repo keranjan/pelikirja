@@ -60,11 +60,13 @@ function renderTabs() {
 }
 
 // Joukkueen valinta näkyy niillä välilehdillä, joiden sisältö on
-// joukkuekohtaista. Yhden joukkueen käyttäjä ei näe valitsinta lainkaan.
+// joukkuekohtaista – ei alasivuilla, joissa joukkue on jo valittu ottelun
+// mukaan. Yhden joukkueen käyttäjä ei näe valitsinta lainkaan.
 const TEAM_TABS = ['#/ottelupaiva', '#/ottelut', '#/tilastot'];
 
 function teamPicker() {
-  if (!TEAM_TABS.includes(currentTab)) return null;
+  const here = (location.hash || '').replace(/\/$/, '');
+  if (!TEAM_TABS.includes(currentTab) || !TEAM_TABS.includes(here)) return null;
   const teams = matchTeams();
   if (teams.length < 2) return null;
   const current = activeTeam();
@@ -91,7 +93,9 @@ function render() {
     page = { title: 'Virhe', body: h('div', { class: 'empty' }, String(err.message || err)) };
   }
 
-  const bar = clear(document.getElementById('topbar'));
+  const top = clear(document.getElementById('topbar'));
+  const bar = h('div', { class: 'bar' });
+  top.append(bar);
   if (page.back) {
     bar.append(h('button', { class: 'iconbtn', 'aria-label': 'Takaisin', onclick: () => navigate(page.back) }, icon('back', 22)));
   }
@@ -106,6 +110,10 @@ function render() {
     }, a.icon || '', a.label || ''));
   }
 
+  // Joukkuevalinta on osa yläpalkkia, jotta se ei peitä vieritettävää sisältöä.
+  const picker = teamPicker();
+  if (picker) top.append(picker);
+
   // Näkymä piirretään uudelleen jokaisesta tilamuutoksesta. Vierityskohta
   // säilytetään, kun sivu pysyy samana – muuten painikkeen painallus hyppäisi
   // näkymän alkuun ja vaikuttaisi siltä ettei mitään tapahtunut.
@@ -113,8 +121,6 @@ function render() {
   const keepScroll = location.hash === renderedHash;
   const scrollTop = view.scrollTop;
   clear(view);
-  const picker = teamPicker();
-  if (picker) view.append(picker);
   view.append(page.body);
   view.scrollTop = keepScroll ? scrollTop : 0;
   renderedHash = location.hash;

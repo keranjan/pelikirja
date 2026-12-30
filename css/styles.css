@@ -173,11 +173,16 @@ button, input, select, textarea { font: inherit; color: inherit; }
 
 #topbar {
   flex: none; z-index: 20;
-  padding: calc(var(--safe-t) + 14px) 16px 14px;
   background: var(--paper);
   border-bottom: 1px solid var(--line);
+  display: flex; flex-direction: column;
+}
+#topbar .bar {
+  padding: calc(var(--safe-t) + 14px) 16px 14px;
   display: flex; align-items: center; gap: 12px; min-height: 60px;
 }
+/* Joukkuevalinta omalle rivilleen yläpalkin alle. */
+#topbar .teambar { margin: 0; padding: 0 16px 12px; }
 #topbar h1 {
   flex: 1; margin: 0;
   font-family: var(--display); font-size: 21px; font-weight: 700;
@@ -460,12 +465,6 @@ a.btn { text-decoration: none; }
   margin: 0 -16px; padding: 2px 16px;
 }
 .chips.scroll-x::-webkit-scrollbar { display: none; }
-/* Joukkuevalinta pysyy näkyvissä, vaikka listaa vierittää. */
-.chips.scroll-x.teambar {
-  position: sticky; top: 0; z-index: 3;
-  margin: -16px -16px 4px; padding: 10px 16px;
-  background: var(--paper); border-bottom: 1px solid var(--line);
-}
 .chips.scroll-x .chip { flex: none; min-height: 34px; padding: 6px 12px; font-size: 12.5px; }
 .chip {
   min-height: 40px; padding: 8px 14px; border-radius: 999px;
@@ -750,7 +749,8 @@ html.board-open, html.board-open body { overflow: hidden; }
   .pitch-wrap .pitch { max-width: calc(62dvh * 68 / 95); }
   .mini-pitch { max-width: 480px; margin-left: auto; margin-right: auto; }
   #app { max-width: 900px; }
-  #topbar { padding: calc(var(--safe-t) + 18px) 28px 18px; min-height: 72px; }
+  #topbar .bar { padding: calc(var(--safe-t) + 18px) 28px 18px; min-height: 72px; }
+  #topbar .teambar { padding: 0 28px 14px; }
   #topbar h1 { font-size: 24px; }
   #topbar .sub { font-size: 13.5px; }
   #view { padding: 24px 28px 40px; }

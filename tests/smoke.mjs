@@ -1420,18 +1420,18 @@ await page.waitForTimeout(300);
 await tap('#tabbar a[href="#/ottelut"]');
 await page.locator('#view .segmented button', { hasText: 'Tulevat' }).click();
 await page.waitForTimeout(250);
-const teamChips = await page.locator('#view .chips .chip').allTextContents();
+const teamChips = await page.locator('#topbar .teambar .chip').allTextContents();
 if (!teamChips.includes('Ilves Beta') || !teamChips.includes('Ilves Keltainen')) {
   console.error('Joukkuesuodatin puuttuu: ' + JSON.stringify(teamChips)); process.exit(1);
 }
-await page.locator('#view .chips .chip', { hasText: 'Ilves Keltainen' }).click();
+await page.locator('#topbar .teambar .chip', { hasText: 'Ilves Keltainen' }).click();
 await page.waitForTimeout(250);
 const shownTeams = await page.locator('#view .cards .badge.team').allTextContents();
 if (!shownTeams.length || shownTeams.some((t) => t !== 'Ilves Keltainen')) {
   console.error('Joukkuesuodatus ei rajaa otteluita: ' + JSON.stringify(shownTeams)); process.exit(1);
 }
 await shot('10-joukkuesuodatin');
-await page.locator('#view .chips .chip', { hasText: 'Kaikki' }).click();
+await page.locator('#topbar .teambar .chip', { hasText: 'Kaikki' }).click();
 await page.waitForTimeout(250);
 console.log('joukkuesuodatin:', teamChips.join(' | '));
 await page.locator('#view .card', { hasText: 'Tampere United' }).click();
@@ -1964,11 +1964,22 @@ for (const [label, size] of [['tabletti pysty', { width: 800, height: 1280 }],
   // 2. Yläpalkin joukkuevalinta rajaa ottelupäivän ja ottelulistan
   await tp.evaluate(() => { location.hash = '#/ottelupaiva'; });
   await tp.waitForTimeout(450);
-  const chips = (await tp.locator('#view .teambar .chip').allTextContents()).map((t2) => t2.trim());
+  const chips = (await tp.locator('#topbar .teambar .chip').allTextContents()).map((t2) => t2.trim());
   if (chips.join('|') !== 'Kaikki joukkueet|Ilves Beta|Ilves Keltainen') {
     console.error('Joukkuevalitsin puuttuu tai on väärässä järjestyksessä: ' + JSON.stringify(chips)); process.exit(1);
   }
-  await tp.locator('#view .teambar .chip', { hasText: 'Ilves Beta' }).click();
+  // Valitsin on yläpalkissa eikä peitä vieritettävää sisältöä.
+  if (await tp.locator('#view .teambar').count()) {
+    console.error('Joukkuevalitsin on sisältöalueella ja peittää sisältöä'); process.exit(1);
+  }
+  const barBottom = await tp.evaluate(() => {
+    const b = document.querySelector('#topbar .teambar').getBoundingClientRect();
+    return b.bottom - document.querySelector('#view').getBoundingClientRect().top;
+  });
+  if (barBottom > 1) {
+    console.error('Joukkuevalitsin ulottuu sisältöalueen päälle: ' + barBottom); process.exit(1);
+  }
+  await tp.locator('#topbar .teambar .chip', { hasText: 'Ilves Beta' }).click();
   await tp.waitForTimeout(400);
   let hero = (await tp.locator('#view .hero').first().textContent()).replace(/\s+/g, ' ');
   if (!hero.includes('FC Beta') || hero.includes('FC Kelta')) {
@@ -1989,7 +2000,7 @@ for (const [label, size] of [['tabletti pysty', { width: 800, height: 1280 }],
   // 3. Valinta säilyy sivun uudelleenlatauksessa
   await tp.reload();
   await tp.waitForTimeout(600);
-  if (!(await tp.locator('#view .teambar .chip.on', { hasText: 'Ilves Beta' }).count())) {
+  if (!(await tp.locator('#topbar .teambar .chip.on', { hasText: 'Ilves Beta' }).count())) {
     console.error('Joukkuevalinta ei säilynyt uudelleenlatauksessa'); process.exit(1);
   }
 
@@ -2002,7 +2013,7 @@ for (const [label, size] of [['tabletti pysty', { width: 800, height: 1280 }],
   }
 
   // 5. Päätaso näyttää kaikki ottelut
-  await tp.locator('#view .teambar .chip', { hasText: 'Kaikki joukkueet' }).click();
+  await tp.locator('#topbar .teambar .chip', { hasText: 'Kaikki joukkueet' }).click();
   await tp.waitForTimeout(350);
   await tp.evaluate(() => { location.hash = '#/ottelut'; });
   await tp.waitForTimeout(450);
@@ -2016,7 +2027,7 @@ for (const [label, size] of [['tabletti pysty', { width: 800, height: 1280 }],
   }
 
   // 6. Uusi tapahtuma saa oletukseksi valitun joukkueen
-  await tp.locator('#view .teambar .chip', { hasText: 'Ilves Keltainen' }).click();
+  await tp.locator('#topbar .teambar .chip', { hasText: 'Ilves Keltainen' }).click();
   await tp.waitForTimeout(350);
   await tp.locator('#topbar .iconbtn[aria-label="Lisää tapahtuma"]').click();
   await tp.waitForTimeout(400);
@@ -2026,6 +2037,13 @@ for (const [label, size] of [['tabletti pysty', { width: 800, height: 1280 }],
   }
   await tp.locator('#overlay .iconbtn').first().click();
   await tp.waitForTimeout(200);
+
+  // Yksittäisessä ottelussa joukkue on jo valittu, joten valitsinta ei näytetä.
+  await tp.evaluate(() => { location.hash = '#/ottelu/k1'; });
+  await tp.waitForTimeout(450);
+  if (await tp.locator('#topbar .teambar').count()) {
+    console.error('Joukkuevalitsin näkyy yksittäisen ottelun sivulla'); process.exit(1);
+  }
 
   console.log('kaksi joukkuetta: seurannassa oikea nimi, vaihto ja päätaso toimivat');
   await ctx6.close();
