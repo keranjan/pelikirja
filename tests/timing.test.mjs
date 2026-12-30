@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   emptyTiming, clockSeconds, playingTimes, onField, substitutions, periodOf, fmtClock,
   clockParts, fmtExtra, fmtEventClock, periodStarts, subPlan, planSettings, currentStint, subReminder,
+  clockLimit, clockCapped, MAX_EXTRA_MINUTES,
 } from '../js/timing.js';
 
 let checks = 0;
@@ -156,6 +157,61 @@ check('lisäaika muotoillaan minuutteina ja sekunteina', () => {
   assert.equal(fmtExtra(131), '+2:11');
 });
 
+
+/* ---------- Unohtunut kello ---------- */
+
+const running = (minutesAgo, extra = {}) => ({
+  ...emptyTiming(2, 25), status: 'running', startedAt: Date.now() - minutesAgo * 60 * 1000,
+  elapsed: 0, ...extra,
+});
+
+check('unohtunut kello pysähtyy kymmenen minuutin lisäajan jälkeen', () => {
+  assert.equal(MAX_EXTRA_MINUTES, 10);
+  const t = running(180);                       // kolme tuntia päällä
+  assert.equal(clockSeconds(t), 35 * 60);       // 25 min jakso + 10 min lisäaikaa
+  assert.equal(clockCapped(t), true);
+  const p = clockParts(t);
+  assert.equal(p.shown, 25 * 60);
+  assert.equal(p.extra, 10 * 60);
+});
+
+check('kello juoksee normaalisti rajan alapuolella', () => {
+  const t = running(30);
+  assert.equal(clockSeconds(t), 30 * 60);
+  assert.equal(clockCapped(t), false);
+  assert.equal(clockLimit(t), 35 * 60);
+});
+
+check('seuraavan jakson alku siirtää rajaa', () => {
+  // Toinen jakso alkoi 27 minuutin kohdalla: raja on 27 + 25 + 10 = 62 min.
+  const t = running(180, { periodStarts: [0, 27 * 60] });
+  assert.equal(clockLimit(t), 62 * 60);
+  assert.equal(clockSeconds(t), 62 * 60);
+});
+
+check('peliaika ei kerry rajan yli', () => {
+  const t = running(180, { events: [ev(0, 'in', 'a')] });
+  assert.equal(playingTimes(t).get('a'), 35 * 60);
+});
+
+check('tallennettua lukemaa ei lyhennetä jälkikäteen', () => {
+  // Vanha ottelu, jonka kello ehti käydä pitkään ennen rajausta.
+  const old = { ...emptyTiming(2, 25), status: 'ended', elapsed: 90 * 60, events: [ev(0, 'in', 'a')] };
+  assert.equal(clockSeconds(old), 90 * 60);
+  assert.equal(playingTimes(old).get('a'), 90 * 60);
+  assert.equal(clockCapped(old), false);
+  // Myös tauolla oleva kello näkyy sellaisena kuin se tallennettiin.
+  const pausedLong = { ...old, status: 'paused' };
+  assert.equal(clockSeconds(pausedLong), 90 * 60);
+});
+
+check('vanha ottelu ilman jaksotietoa ei kierrä kehää rajauksessa', () => {
+  const t = { ...emptyTiming(2, 35), status: 'running', startedAt: Date.now() - 200 * 60 * 1000, elapsed: 0 };
+  delete t.periodStarts;
+  // Jaksot päätellään jakson pituudesta: toinen jakso alkaa 35 min kohdalla.
+  assert.equal(clockLimit(t), (35 + 35 + 10) * 60);
+  assert.equal(clockSeconds(t), 80 * 60);
+});
 
 /* ---------- Vaihtosuunnittelu ---------- */
 

@@ -163,6 +163,12 @@ kokoonpano mahtuu ruudulle ilman vierittämistä myös tabletilla.
   on merkitty erikseen
 - Vaihdon minuuttia voi korjata jälkikäteen tai vaihdon voi poistaa
 - Jaksojen määrä ja pituus asetetaan ottelukohtaisesti
+- Unohtunut kello ei kerrytä peliaikaa loputtomiin: ajanlasku pysähtyy
+  viimeistään 10 minuutin lisäajan jälkeen, kello siirtyy tauolle ja kortti
+  kertoo syyn. Jatkaminen tapahtuu aloittamalla seuraava jakso tai päättämällä
+  ottelu. Pysäytys tapahtuu myös silloin, kun seurantanäkymä ei ole auki
+- Rajaus koskee vain käyvää kelloa, joten aiemmin tallennetut ottelut ja
+  niiden peliajat näkyvät entisellään
 
 **Vaihtosuunnittelija**
 - Seuranta-välilehti laskee, paljonko peliaikaa kullekin kuuluu, ja ehdottaa

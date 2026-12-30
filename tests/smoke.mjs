@@ -1940,6 +1940,100 @@ for (const [label, size] of [['tabletti pysty', { width: 800, height: 1280 }],
   await ctx8.close();
 }
 
+// --- Unohtunut kello katkaisee ajanlaskun ---
+{
+  const ctx9 = await browser.newContext({ viewport: { width: 390, height: 844 }, locale: 'fi-FI' });
+  const kp = await ctx9.newPage();
+  kp.on('pageerror', (e) => errors.push('unohtunut kello: ' + e.message));
+  await kp.goto('http://localhost:8777/index.html');
+  const seedForgotten = (hoursAgo) => {
+    const players = Array.from({ length: 10 }, (_, i) => ({
+      id: 'p' + i, name: 'Pelaaja ' + (i + 1), number: i + 1, roles: i === 0 ? ['MV'] : ['KK'], active: true }));
+    const starters = players.slice(0, 8).map((p) => p.id);
+    localStorage.setItem('pelikirja.v1', JSON.stringify({
+      version: 1, team: { name: 'Ilves', season: '2027' }, players, staff: [], lineups: [], drills: [], tournaments: [],
+      matches: [{ id: 'm1', date: '2027-05-01', time: '12:00', opponent: 'FC Unohtui', home: true,
+        type: 'ottelu', venue: '', videoUrl: '', notes: '',
+        lineup: { formation: '8-2-3-2', slots: starters, bench: players.slice(8).map((p) => p.id),
+          positions: {}, drawings: [], staff: [] },
+        // Kello jäi päälle tunneiksi: 2 x 25 min ottelu.
+        timing: { status: 'running', startedAt: Date.now() - hoursAgo * 3600 * 1000, elapsed: 0,
+          periods: 2, periodMinutes: 25, periodStarts: [0], plan: null,
+          events: starters.map((id, i) => ({ id: 'in' + i, at: 0, type: 'in', playerId: id })) } }],
+    }));
+  };
+  await kp.evaluate(seedForgotten, 3);
+  await kp.reload();
+  await kp.waitForTimeout(500);
+  await kp.evaluate(() => { location.hash = '#/ottelu/m1'; });
+  await kp.waitForTimeout(450);
+  await kp.locator('#view .segmented.four button', { hasText: 'Seuranta' }).click();
+  await kp.waitForTimeout(600);
+
+  // Kello pysähtyy jakson loppuun ja kymmeneen minuuttiin lisäaikaa
+  const clock = await kp.locator('#view .clock').textContent();
+  const extra = await kp.locator('#view .extratime').textContent();
+  if (clock.trim() !== '25:00' || extra.trim() !== '+10:00') {
+    console.error('Unohtunutta kelloa ei rajattu: ' + clock + ' ' + extra); process.exit(1);
+  }
+  const warn = await kp.locator('#view .badge.draw').textContent();
+  if (!warn.includes('Ajanlasku pysähtyi')) {
+    console.error('Rajauksesta ei kerrota: ' + warn); process.exit(1);
+  }
+  // Peliaika ei kerry rajan yli
+  const minutes = await kp.locator('#view .card.row .tnum').first().textContent();
+  if (!minutes.startsWith('35')) {
+    console.error('Peliaika kertyi rajan yli: ' + minutes); process.exit(1);
+  }
+  // Kello myös pysäytetään, jolloin rajattu lukema jää talteen
+  await kp.waitForFunction(
+    () => JSON.parse(localStorage.getItem('pelikirja.v1')).matches[0].timing.status === 'paused',
+    null, { timeout: 15000 }).catch(() => {});
+  const stopped = await kp.evaluate(() => JSON.parse(localStorage.getItem('pelikirja.v1')).matches[0].timing);
+  if (stopped.status !== 'paused' || stopped.elapsed !== 35 * 60) {
+    console.error('Kelloa ei pysäytetty rajalle: ' + JSON.stringify({ status: stopped.status, elapsed: stopped.elapsed }));
+    process.exit(1);
+  }
+  await kp.waitForTimeout(400);
+  const visible = await kp.locator('#view .btn-row .btn').evaluateAll((els) => els
+    .filter((el) => el.offsetParent).map((el) => el.textContent));
+  if (visible.includes('Jatka')) {
+    console.error('Jatka-painike näkyy, vaikka kello ei enää etenisi: ' + JSON.stringify(visible)); process.exit(1);
+  }
+  await kp.screenshot({ path: `${SHOT}/21-kello-rajattu.png` });
+
+  // Seuraava jakso jatkaa rajalta ja siirtää rajan eteenpäin
+  await kp.locator('#view .btn', { hasText: 'Aloita 2. jakso' }).click();
+  await kp.waitForTimeout(600);
+  const after = await kp.locator('#view .clock').textContent();
+  if (after.trim() !== '25:00') {
+    console.error('Toinen jakso ei alkanut jakson rajalta: ' + after); process.exit(1);
+  }
+  if (await kp.locator('#view .badge.draw').isVisible()) {
+    console.error('Rajausmerkki jäi näkyviin uuden jakson alkaessa'); process.exit(1);
+  }
+
+  // Ennen rajausta tallennettua pitkää ottelua ei lyhennetä jälkikäteen
+  await kp.evaluate(() => {
+    const st = JSON.parse(localStorage.getItem('pelikirja.v1'));
+    st.matches[0].timing = { ...st.matches[0].timing, status: 'ended', startedAt: null, elapsed: 90 * 60 };
+    localStorage.setItem('pelikirja.v1', JSON.stringify(st));
+  });
+  await kp.reload();
+  await kp.waitForTimeout(500);
+  await kp.evaluate(() => { location.hash = '#/ottelu/m1'; });
+  await kp.waitForTimeout(450);
+  await kp.locator('#view .segmented.four button', { hasText: 'Seuranta' }).click();
+  await kp.waitForTimeout(500);
+  // Rajaus koskee vain käyvää kelloa: tallennettu 90 minuutin lukema säilyy.
+  const oldMinutes = await kp.locator('#view .card.row .tnum').first().textContent();
+  if (!oldMinutes.startsWith('90')) {
+    console.error('Vanhan ottelun peliaika lyheni: ' + oldMinutes); process.exit(1);
+  }
+  console.log('unohtunut kello: ajanlasku rajattu 10 min lisäaikaan, kello pysäytetty, vanhat ottelut ennallaan');
+  await ctx9.close();
+}
+
 // --- Kadonnut valmentaja näkyy silti kokoonpanossa ---
 {
   const ctx4 = await browser.newContext({ viewport: { width: 390, height: 844 }, locale: 'fi-FI' });

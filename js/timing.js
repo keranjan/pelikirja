@@ -17,14 +17,48 @@ export const emptyTiming = (periods = DEFAULT_PERIODS, periodMinutes = DEFAULT_P
   events: [],
 });
 
-/** Ottelukellon lukema sekunteina. */
-export function clockSeconds(timing, now = Date.now()) {
+/**
+ * Suurin lisäaika, jonka kello saa kerätä jakson päälle. Unohtunut kello ei
+ * kerrytä peliaikaa loputtomiin: lukema pysähtyy tähän rajaan.
+ */
+export const MAX_EXTRA_MINUTES = 10;
+const MAX_EXTRA = MAX_EXTRA_MINUTES * 60;
+
+/** Kellon lukema ilman lisäajan rajausta. */
+function runningSeconds(timing, now = Date.now()) {
   if (!timing) return 0;
   const base = timing.elapsed || 0;
   if (timing.status === 'running' && timing.startedAt) {
     return base + Math.max(0, Math.floor((now - timing.startedAt) / 1000));
   }
   return base;
+}
+
+/**
+ * Lukema, johon käyvä kello voi enintään edetä: kuluvan jakson loppu ja sen
+ * päälle MAX_EXTRA_MINUTES lisäaikaa. Jo tallennettua lukemaa ei lyhennetä,
+ * joten vanhat ottelut näkyvät entisellään.
+ */
+export function clockLimit(timing, raw = runningSeconds(timing)) {
+  const len = Math.max(1, (timing?.periodMinutes || DEFAULT_PERIOD_MINUTES) * 60);
+  const starts = periodStarts(timing, raw);
+  const start = starts[starts.length - 1] || 0;
+  return Math.max(timing?.elapsed || 0, start + len + MAX_EXTRA);
+}
+
+/** Onko kello jo rajattu eli unohtunut päälle? */
+export function clockCapped(timing, now = Date.now()) {
+  if (timing?.status !== 'running') return false;
+  const raw = runningSeconds(timing, now);
+  return raw > clockLimit(timing, raw);
+}
+
+/** Ottelukellon lukema sekunteina, lisäajan rajaus huomioiden. */
+export function clockSeconds(timing, now = Date.now()) {
+  if (!timing) return 0;
+  const raw = runningSeconds(timing, now);
+  if (timing.status !== 'running' || !timing.startedAt) return raw;
+  return Math.min(raw, clockLimit(timing, raw));
 }
 
 /** Vaihtotapahtumat aikajärjestyksessä; samalla sekunnilla ulos ennen sisään. */
@@ -95,7 +129,7 @@ export function substitutions(timing) {
  * Jaksojen alkuhetket ottelukellossa. Ensimmäinen jakso alkaa aina nollasta,
  * seuraavat siitä hetkestä, jona valmentaja aloitti jakson.
  */
-export function periodStarts(timing) {
+export function periodStarts(timing, seconds = runningSeconds(timing)) {
   const periods = Math.max(1, timing?.periods || DEFAULT_PERIODS);
   if (Array.isArray(timing?.periodStarts)) {
     const list = timing.periodStarts
@@ -106,7 +140,6 @@ export function periodStarts(timing) {
   // Ennen jaksokirjausta tallennetut ottelut: kello juoksi yhtenäisenä, joten
   // jaksot päätellään jakson pituudesta eikä niiden näkymä muutu jälkikäteen.
   const len = Math.max(1, (timing?.periodMinutes || DEFAULT_PERIOD_MINUTES) * 60);
-  const seconds = clockSeconds(timing);
   const out = [0];
   for (let i = 1; i < periods && i * len <= seconds; i++) out.push(i * len);
   return out;

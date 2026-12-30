@@ -1330,14 +1330,48 @@ const emptyTiming = (periods = DEFAULT_PERIODS, periodMinutes = DEFAULT_PERIOD_M
   events: [],
 });
 
-/** Ottelukellon lukema sekunteina. */
-function clockSeconds(timing, now = Date.now()) {
+/**
+ * Suurin lisäaika, jonka kello saa kerätä jakson päälle. Unohtunut kello ei
+ * kerrytä peliaikaa loputtomiin: lukema pysähtyy tähän rajaan.
+ */
+const MAX_EXTRA_MINUTES = 10;
+const MAX_EXTRA = MAX_EXTRA_MINUTES * 60;
+
+/** Kellon lukema ilman lisäajan rajausta. */
+function runningSeconds(timing, now = Date.now()) {
   if (!timing) return 0;
   const base = timing.elapsed || 0;
   if (timing.status === 'running' && timing.startedAt) {
     return base + Math.max(0, Math.floor((now - timing.startedAt) / 1000));
   }
   return base;
+}
+
+/**
+ * Lukema, johon käyvä kello voi enintään edetä: kuluvan jakson loppu ja sen
+ * päälle MAX_EXTRA_MINUTES lisäaikaa. Jo tallennettua lukemaa ei lyhennetä,
+ * joten vanhat ottelut näkyvät entisellään.
+ */
+function clockLimit(timing, raw = runningSeconds(timing)) {
+  const len = Math.max(1, (timing?.periodMinutes || DEFAULT_PERIOD_MINUTES) * 60);
+  const starts = periodStarts(timing, raw);
+  const start = starts[starts.length - 1] || 0;
+  return Math.max(timing?.elapsed || 0, start + len + MAX_EXTRA);
+}
+
+/** Onko kello jo rajattu eli unohtunut päälle? */
+function clockCapped(timing, now = Date.now()) {
+  if (timing?.status !== 'running') return false;
+  const raw = runningSeconds(timing, now);
+  return raw > clockLimit(timing, raw);
+}
+
+/** Ottelukellon lukema sekunteina, lisäajan rajaus huomioiden. */
+function clockSeconds(timing, now = Date.now()) {
+  if (!timing) return 0;
+  const raw = runningSeconds(timing, now);
+  if (timing.status !== 'running' || !timing.startedAt) return raw;
+  return Math.min(raw, clockLimit(timing, raw));
 }
 
 /** Vaihtotapahtumat aikajärjestyksessä; samalla sekunnilla ulos ennen sisään. */
@@ -1408,7 +1442,7 @@ function substitutions(timing) {
  * Jaksojen alkuhetket ottelukellossa. Ensimmäinen jakso alkaa aina nollasta,
  * seuraavat siitä hetkestä, jona valmentaja aloitti jakson.
  */
-function periodStarts(timing) {
+function periodStarts(timing, seconds = runningSeconds(timing)) {
   const periods = Math.max(1, timing?.periods || DEFAULT_PERIODS);
   if (Array.isArray(timing?.periodStarts)) {
     const list = timing.periodStarts
@@ -1419,7 +1453,6 @@ function periodStarts(timing) {
   // Ennen jaksokirjausta tallennetut ottelut: kello juoksi yhtenäisenä, joten
   // jaksot päätellään jakson pituudesta eikä niiden näkymä muutu jälkikäteen.
   const len = Math.max(1, (timing?.periodMinutes || DEFAULT_PERIOD_MINUTES) * 60);
-  const seconds = clockSeconds(timing);
   const out = [0];
   for (let i = 1; i < periods && i * len <= seconds; i++) out.push(i * len);
   return out;
@@ -1687,7 +1720,7 @@ function subReminder(plan, remindMinutes = 0) {
   };
 }
 
-return { DEFAULT_PERIODS, DEFAULT_PERIOD_MINUTES, emptyTiming, clockSeconds, playingTimes, onField, substitutions, periodStarts, clockParts, periodOf, totalSeconds, CARDS, matchEvents, goalsFrom, fmtClock, fmtMinutes, fmtExtra, fmtEventClock, currentStint, DEFAULT_PLAN, planSettings, subPlan, subReminder };
+return { DEFAULT_PERIODS, DEFAULT_PERIOD_MINUTES, emptyTiming, MAX_EXTRA_MINUTES, clockLimit, clockCapped, clockSeconds, playingTimes, onField, substitutions, periodStarts, clockParts, periodOf, totalSeconds, CARDS, matchEvents, goalsFrom, fmtClock, fmtMinutes, fmtExtra, fmtEventClock, currentStint, DEFAULT_PLAN, planSettings, subPlan, subReminder };
 };
 
 __mods['drills'] = () => {
@@ -5340,9 +5373,9 @@ const {
   removeResultEvent,
 } = __req('store');
 const {
-  clockSeconds, playingTimes, onField, substitutions, totalSeconds, clockParts,
+  clockSeconds, playingTimes, onField, substitutions, totalSeconds, clockParts, MAX_EXTRA_MINUTES,
   matchEvents, goalsFrom, CARDS, fmtClock, fmtMinutes, fmtExtra, fmtEventClock,
-  subPlan, planSettings, subReminder,
+  subPlan, planSettings, subReminder, clockCapped,
 } = __req('timing');
 const { getFormation } = __req('formations');
 // Kello päivittyy sekunnin välein ilman koko näkymän uudelleenpiirtoa.
@@ -5377,8 +5410,15 @@ function trackingTab(match) {
     onclick: () => commit(startNextPeriod),
   }, `Aloita ${Math.min(timing.periods, parts.period + 1)}. jakso`);
 
-  // Unohtunut kello: varoitus, jos aikaa on kulunut selvästi otteluaikaa enemmän.
-  const forgotten = timing.status === 'running' && at() > totalSeconds(timing) + 30 * 60;
+  // Unohtunut kello: lisäaika on rajattu, joten ajanlasku pysähtyy itsestään.
+  const capLimit = MAX_EXTRA_MINUTES * 60;
+  const atLimit = (seconds = at()) => clockParts(timing, seconds).extra >= capLimit;
+  const forgotten = atLimit();
+  const capBadge = h('span', {
+    class: 'badge draw',
+    style: forgotten ? '' : 'display:none',
+    text: `Ajanlasku pysähtyi ${MAX_EXTRA_MINUTES} min lisäajan jälkeen`,
+  });
 
   const score = goalsFrom(match);
   // Ottelun oma joukkue, ei seuran oletusnimi: sama ottelupäivä voi olla
@@ -5393,16 +5433,16 @@ function trackingTab(match) {
     periodEl,
     clockEl,
     extraEl,
-    forgotten
-      ? h('span', { class: 'badge draw', text: 'Kello on käynyt pitkään – muista päättää ottelu' })
-      : null,
+    capBadge,
     timing.status === 'ended' ? null : nextBtn,
     timing.status === 'ended'
       ? h('span', { class: 'badge', text: 'Ottelu päättynyt' })
       : h('div', { class: 'btn-row' },
+          // Lisäajan rajalla jatkaminen ei enää liikuttaisi kelloa, joten
+          // painike piilotetaan: tilalle jää jakson aloitus tai ottelun päätös.
           h('button', {
-            // Kun jakso on täynnä, pääteko on jakson vaihto – ei pelkkä jatkaminen.
             class: running || parts.canStartNext ? 'btn' : 'btn primary',
+            style: forgotten && !running ? 'display:none' : '',
             onclick: () => commit(running ? pauseTiming : startTiming),
           }, running ? 'Tauko' : (timing.status === 'paused' ? 'Jatka' : 'Käynnistä')),
           h('button', {
@@ -5516,6 +5556,10 @@ function trackingTab(match) {
       periodEl.textContent = periodText(live_.timing, seconds);
       nextBtn.style.display = live2.canStartNext ? '' : 'none';
       nextBtn.textContent = `Aloita ${Math.min(live_.timing.periods, live2.period + 1)}. jakso`;
+      // Lisäajan raja täyttyi kesken katselun: kello jäätyy ja merkki ilmestyy.
+      const capped = live2.extra >= capLimit;
+      capBadge.style.display = capped ? '' : 'none';
+      if (capped && live_.timing.status === 'running') commit(pauseTiming);
       const current = playingTimes(live_.timing, seconds);
       for (const item of live) item.el.textContent = fmtMinutes(current.get(item.playerId) || 0);
       // Vaihtosuunnitelma elää kellon mukana: tahti, takaraja ja ehdotus.
@@ -5637,13 +5681,23 @@ async function notifySwap(title, body) {
 }
 
 /**
- * Vaihtomuistutus toimii myös muilla välilehdillä: käynnissä olevat ottelut
- * tarkistetaan taustalla, jotta muistutus ei jää kiinni auki olevasta näkymästä.
+ * Käynnissä olevia otteluita seurataan taustalla myös muilla välilehdillä:
+ * unohtunut kello pysäytetään ja vaihtomuistutus annetaan ajallaan.
  */
-function startSwapWatch(seconds = 5) {
+function startMatchWatch(seconds = 5) {
   setInterval(() => {
     for (const m of getState().matches) {
       if (m.timing?.status !== 'running' || !m.lineup) continue;
+      // Unohtunut kello: ajanlasku on jo rajattu, joten kello pannaan tauolle
+      // ja rajattu lukema jää talteen myös pilveen.
+      if (clockCapped(m.timing)) {
+        update(() => {
+          const live = matchById(m.id);
+          if (live?.timing?.status === 'running') pauseTiming(live);
+        });
+        toast(`Ottelukello pysäytettiin: lisäaikaa yli ${MAX_EXTRA_MINUTES} min`);
+        continue;
+      }
       const settings = planSettings(m.timing);
       if (!settings.remindMinutes) continue;
       const squad = [...m.lineup.slots.filter(Boolean), ...m.lineup.bench];
@@ -6288,7 +6342,7 @@ function seasonPlayingTime(matches, playerId) {
   return seconds;
 }
 
-return { trackingTab, primeSound, startSwapWatch, eventList, seasonPlayingTime };
+return { trackingTab, primeSound, startMatchWatch, eventList, seasonPlayingTime };
 };
 
 __mods['players'] = () => {
@@ -8005,7 +8059,7 @@ const { tournamentView } = __req('tournaments');
 const { playersView } = __req('players');
 const { statsView } = __req('stats');
 const { settingsView } = __req('settings');
-const { startSwapWatch } = __req('tracking');
+const { startMatchWatch } = __req('tracking');
 const { navigate } = __req('router');
 const { startAutoSync } = __req('sync');
 const TABS = [
@@ -8127,8 +8181,9 @@ document.addEventListener('touchstart', () => {}, { passive: true });
 
 setRenderer(render);
 startAutoSync();
-// Vaihtomuistutus seuraa käynnissä olevaa ottelua myös muilla välilehdillä.
-startSwapWatch();
+// Taustaseuranta: unohtunut kello pysäytetään ja vaihtomuistutus annetaan
+// myös silloin, kun seurantanäkymä ei ole auki.
+startMatchWatch();
 window.addEventListener('hashchange', render);
 subscribe(() => render());
 
